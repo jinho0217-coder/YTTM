@@ -1,0 +1,84 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { webcrypto } = require("node:crypto");
+const vm = require("node:vm");
+
+const source = readFileSync(require.resolve("../supabase/functions/yttm-members/index.mjs"), "utf8");
+const memberId = "a1b2c3d4-aaaa-bbbb-cccc-0123456789ab";
+
+function service(database) {
+  let handle;
+  vm.runInNewContext(source, {
+    Deno: {
+      serve: handler => { handle = handler; },
+      env: { get: key => key === "SUPABASE_URL" ? "https://database.test" : "service-role-test" },
+    },
+    fetch: async (url, init) => {
+      const result = await database(new URL(url), init);
+      return result === undefined ? new Response(null, { status: 201 }) : Response.json(result);
+    },
+    crypto: webcrypto, console, Response, URL, TextEncoder,
+  });
+  return (action, body = {}, token = "") => action
+    ? handle(new Request("https://members.test", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-yttm-session": token },
+      body: JSON.stringify({ action, ...body }),
+    }))
+    : handle(new Request(`https://members.test?date=${body.date}`));
+}
+
+test("public lookup checks both inclusive term boundaries and returns only unique English names", async () => {
+  const handle = service(url => {
+    assert.equal(url.searchParams.get("starts_on"), "lte.2026-11-29");
+    assert.equal(url.searchParams.get("ends_on"), "gte.2026-11-29");
+    assert.equal(url.searchParams.get("select"), "yttm_members!inner(english_name)");
+    return ["Jiwon", "Jin", "Jin"].map(english_name => ({ yttm_members: { english_name, phone: "private" } }));
+  });
+  const result = await handle(null, { date: "2026-11-29" });
+  assert.deepEqual(await result.json(), { names: ["Jin", "Jiwon"] });
+  assert.equal((await handle(null, { date: "2026-02-30" })).status, 400);
+});
+
+test("private member operations require a live session", async () => {
+  const handle = service(url => {
+    assert.ok(url.pathname.endsWith("/yttm_member_admin_sessions"));
+    return [];
+  });
+  assert.equal((await handle("member", { id: memberId })).status, 401);
+  assert.equal((await handle("list", {}, "a".repeat(72))).status, 401);
+});
+
+test("existing PIN verification issues a hashed session and permits member and paid period writes", async () => {
+  let tokenHash;
+  const handle = service((url, init) => {
+    const table = url.pathname.split("/").at(-1);
+    const body = init.body && JSON.parse(init.body);
+    if (table === "yttm_manage_pin") return { ok: body.p_pin === "1234", error: "Incorrect PIN." };
+    if (table === "yttm_member_admin_sessions") {
+      if (init.method === "POST") {
+        tokenHash = body.token_hash;
+        assert.match(tokenHash, /^[a-f0-9]{64}$/);
+      }
+      if (init.method === "GET") return url.searchParams.get("token_hash") === `eq.${tokenHash}` ? [{ token_hash: tokenHash }] : [];
+      return;
+    }
+    if (table === "yttm_members") {
+      assert.equal(body.english_name, "Jin");
+      assert.equal(body.joined_on, "2025-10-01");
+      return [{ id: memberId }];
+    }
+    assert.equal(table, "yttm_member_terms");
+    assert.deepEqual(body, { member_id: memberId, starts_on: "2026-10-01", ends_on: "2027-03-31" });
+  });
+  assert.equal((await handle("login", { pin: "9999" })).status, 401);
+  const { token } = await (await handle("login", { pin: "1234" })).json();
+  assert.notEqual(token, tokenHash);
+  const saved = await handle("saveMember", {
+    english_name: " Jin ", korean_name: "", phone: "", joined_on: "2025-10-01", pathway_stage: "", activity_notes: "",
+  }, token);
+  assert.deepEqual(await saved.json(), { id: memberId });
+  assert.equal((await handle("addTerm", { id: memberId, starts_on: "2026-10-01", ends_on: "2027-03-31" }, token)).status, 200);
+  assert.equal((await handle("addTerm", { id: memberId, starts_on: "2027-03-31", ends_on: "2026-10-01" }, token)).status, 400);
+});

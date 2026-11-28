@@ -1,0 +1,38 @@
+.members-dialog {
+  width: min(760px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: 1.25rem;
+}
+
+.members-dialog [hidden] { display: none !important; }
+.members-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.members-heading h2 { margin: 0 0 .6rem; }
+.members-dialog .admin-pin-field { padding: 0; }
+.members-dialog form { display: grid; gap: .75rem; }
+.members-dialog form > button { justify-self: start; }
+.members-dialog label { display: grid; gap: .3rem; }
+.members-dialog input:not([type="checkbox"]),
+.members-dialog select,
+.members-dialog textarea {
+  width: 100%;
+  min-width: 0;
+  padding: .55rem;
+  border: 1px solid #777;
+  border-radius: .35rem;
+  font: inherit;
+}
+
+.members-dialog [role="status"]:empty { display: none; }
+.members-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.members-dialog .members-actions[data-term-form] { display: flex; }
+.members-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; }
+.members-list { padding: 0; list-style: none; }
+.members-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  padding: .5rem 0;
+  border-bottom: 1px solid #8885;
+}

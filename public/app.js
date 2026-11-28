@@ -1997,7 +1997,6 @@ function openPinSettings() {
   changePinDialog.showModal();
 }
 document.getElementById("applySheetsButton").addEventListener("click", openAdminApplyDialog);
-document.getElementById("adminSettingsButton").addEventListener("click", openPinSettings);
 document.getElementById("changePinTarget").addEventListener("change", updateCurrentPinLabel);
 document.getElementById("closeAdminApplyDialog").addEventListener("click", () => adminApplyDialog.close());
 document.getElementById("adminApplyForm").addEventListener("submit", applySharedDrafts);
