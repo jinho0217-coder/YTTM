@@ -36,39 +36,54 @@ async function libraryRequest(payload) {
 async function apiRequest(payload) {
   if (!WRITE_ENDPOINT) throw new Error("The shared draft service is not configured.");
   const requestId = payload.requestId || newSaveRequestId();
-  await fetch(WRITE_ENDPOINT, {
-    method: "POST",
-    mode: "no-cors",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ ...payload, requestId }),
-  });
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
-    const result = await jsonpRequest("status", { requestId });
-    if (!result.pending) {
-      if (!result.ok) {
-        const error = new Error(result.error || "The request was rejected.");
-        error.result = result;
-        throw error;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    await fetch(WRITE_ENDPOINT, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ ...payload, requestId }),
+      signal: controller.signal,
+    });
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
+      if (controller.signal.aborted) throw new Error("The save confirmation timed out. Your edits are still kept on this device.");
+      const result = await jsonpRequest("status", { requestId }, controller.signal);
+      if (!result.pending) {
+        if (!result.ok) {
+          const error = new Error(result.error || "The request was rejected.");
+          error.result = result;
+          throw error;
+        }
+        return result;
       }
-      return result;
     }
+    throw new Error("The shared draft service did not confirm the request.");
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The save confirmation timed out. Your edits are still kept on this device.");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-  throw new Error("The shared draft service did not confirm the request.");
 }
 
-function jsonpRequest(action, parameters = {}) {
+function jsonpRequest(action, parameters = {}, signal) {
   if (!WRITE_ENDPOINT) return Promise.reject(new Error("The shared draft service is not configured."));
   return new Promise((resolve, reject) => {
     const callback = `yttmJsonp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const script = document.createElement("script");
     const timeout = setTimeout(() => finish(new Error("The shared draft service timed out.")), 10000);
+    const aborted = () => finish(new Error("The save confirmation timed out."));
     const finish = (error, value) => {
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", aborted);
       delete window[callback];
       script.remove();
       if (error) reject(error); else resolve(value);
     };
+    if (signal?.aborted) { aborted(); return; }
+    signal?.addEventListener("abort", aborted, { once: true });
     window[callback] = value => finish(null, value);
     script.onerror = () => finish(new Error("Unable to reach the shared draft service."));
     const query = new URLSearchParams({ action, callback, _: Date.now(), ...parameters });

@@ -92,7 +92,15 @@ async function flushLocalSaves() {
       try {
         operation.status = "sending";
         persistLocalSaves();
-        const result = await apiRequest(operation.payload);
+        let result;
+        try {
+          result = await apiRequest(operation.payload);
+        } catch (error) {
+          // A lost acknowledgement does not mean that the write failed. Read
+          // the authoritative values before stopping the rest of the queue.
+          result = await recoverDraftSave(operation.payload).catch(() => null);
+          if (!result) throw error;
+        }
         localSaves.shift();
         try { persistLocalSaves(); } catch (error) { localSaves.unshift(operation); throw error; }
         dashboardLoadVersion += 1;
@@ -117,6 +125,30 @@ async function flushLocalSaves() {
     draftSyncBusy = false;
     renderDraftSyncState();
   }
+}
+
+async function recoverDraftSave(payload) {
+  const drafts = await fetchSharedDrafts();
+  const updates = Object.entries(payload.updates);
+  const shared = drafts.meetings?.[payload.meetingDate]?.[payload.section] || {};
+  if (updates.every(([label, value]) => shared[label] === value &&
+      Number(drafts.fieldVersions?.[`${payload.meetingDate}|${payload.section}|${label}`] || 0) >
+      Number(payload.fieldVersions?.[label] || 0))) {
+    return { ok: true, drafts };
+  }
+  // Also recover edits applied directly to Sheets while this device was stuck.
+  // A differing shared draft must still be reviewed rather than discarded.
+  if (payload.section === "tableTopics" || updates.some(([label, value]) =>
+      Object.hasOwn(shared, label) && shared[label] !== value)) return null;
+  const live = await fetchPublicSheets({ allowPublicFallback: false });
+  const rows = appendMeetingYear(parseCsv(live.rolesCsv), state.sheetPayload.nextYearRoles);
+  const column = rows[0]?.indexOf(payload.meetingDate);
+  const fields = rowMap(rows);
+  if (!(column > 0) || !updates.every(([label, value]) =>
+      String(fields.get(label)?.row[column] ?? "").trim() === value)) return null;
+  captureSheetBaseValues(rows);
+  state.sheetPayload = { ...state.sheetPayload, ...live };
+  return { ok: true, drafts };
 }
 
 async function retryLocalSaves() {

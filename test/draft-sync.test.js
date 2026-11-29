@@ -182,3 +182,61 @@ test("grouped guest changes are durable together or leave no partial local save"
   assert.throws(() => c.context.enqueueDraftSaves(payloads), /Unable to keep/);
   assert.equal(c.context.queue.length, 2);
 });
+
+test("a lost receipt recovers the committed draft and drains later saves in order", async () => {
+  const c = client();
+  c.context.fetchSharedDrafts = async () => confirmation("First", 1).drafts;
+  await c.save("First");
+  await c.save("Second");
+  c.requests[0].reject(new Error("Confirmation timed out"));
+  await tick();
+  assert.equal(c.requests.length, 2);
+  assert.equal(c.state.displayed, "Second");
+  assert.equal(c.context.queue.length, 1);
+  c.requests[1].resolve(confirmation("Second", 2));
+  await tick();
+  assert.equal(c.context.queue.length, 0);
+});
+
+test("recovery cannot confirm an old identical value without a newer field version", async () => {
+  const c = client();
+  c.context.fetchSharedDrafts = async () => confirmation("Wanted", 0).drafts;
+  c.context.fetchPublicSheets = async () => { throw new Error("Sheet unavailable"); };
+  await c.save("Wanted");
+  c.requests[0].reject(new Error("Offline"));
+  await tick();
+  assert.equal(c.context.queue[0].status, "error");
+  assert.equal(c.element("localSaveActions").hidden, false);
+});
+
+test("a newer conflicting draft stays blocked even if the sheet matches the local value", async () => {
+  const c = client();
+  c.context.fetchSharedDrafts = async () => confirmation("Someone else's edit", 2).drafts;
+  c.context.fetchPublicSheets = () => assert.fail("must not use the sheet to hide a conflicting shared draft");
+  await c.save("Wanted");
+  const error = new Error("Conflict");
+  error.result = { code: "DRAFT_CHANGED" };
+  c.requests[0].reject(error);
+  await tick();
+  assert.equal(c.context.queue[0].status, "conflict");
+  assert.equal(c.context.queue.length, 1);
+});
+
+test("edits already applied to the live sheet recover without dropping other fields", async () => {
+  const c = client();
+  c.context.fetchSharedDrafts = async () => ({ revision: 4, meetings: {}, fieldVersions: {} });
+  c.context.fetchPublicSheets = async options => {
+    assert.equal(options.allowPublicFallback, false);
+    return { rolesCsv: "live", agendaCsv: "agenda" };
+  };
+  c.context.parseCsv = () => [["Date", "2099-01-01"], ["Theme", "Applied"]];
+  c.context.appendMeetingYear = rows => rows;
+  c.context.rowMap = rows => new Map(rows.map(row => [row[0], { row }]));
+  c.context.captureSheetBaseValues = () => {};
+  await c.save("Applied");
+  c.requests[0].reject(new Error("Old receipt expired"));
+  await tick();
+  assert.equal(c.context.queue.length, 0);
+  assert.equal(c.state.sheetPayload.rolesCsv, "live");
+  assert.equal(c.state.sharedDrafts.revision, 4);
+});
