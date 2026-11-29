@@ -35,22 +35,37 @@ async function libraryRequest(payload) {
 
 async function apiRequest(payload) {
   if (!WRITE_ENDPOINT) throw new Error("The shared draft service is not configured.");
-  const requestId = payload.requestId || newSaveRequestId();
+  const approval = ["applyDrafts", "reconcileSheet"].includes(payload.action);
+  // Keep the same operation ID when an approval's acknowledgement is lost.
+  // Credentials remain in the submitted request only, never in this cache.
+  const approvalKey = approval ? JSON.stringify({ ...payload, pin: undefined, requestId: undefined }) : "";
+  const pending = apiRequest.pendingApprovals ||= new Map();
+  const requestId = payload.requestId || pending.get(approvalKey) || newSaveRequestId();
+  if (approval) pending.set(approvalKey, requestId);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  const timeout = setTimeout(() => controller.abort(), approval ? 120000 : 30000);
   try {
-    await fetch(WRITE_ENDPOINT, {
+    // Apps Script may commit the write while its POST redirect remains stuck.
+    // Receipt polling must not wait for that opaque response to finish.
+    void fetch(WRITE_ENDPOINT, {
       method: "POST",
       mode: "no-cors",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ ...payload, requestId }),
       signal: controller.signal,
-    });
-    for (let attempt = 0; attempt < 12; attempt += 1) {
+    }).catch(() => {});
+    for (let attempt = 0; !controller.signal.aborted; attempt += 1) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
-      if (controller.signal.aborted) throw new Error("The save confirmation timed out. Your edits are still kept on this device.");
-      const result = await jsonpRequest("status", { requestId }, controller.signal);
+      if (controller.signal.aborted) break;
+      let result;
+      try {
+        result = await jsonpRequest("status", { requestId }, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        continue;
+      }
       if (!result.pending) {
+        if (approval) pending.delete(approvalKey);
         if (!result.ok) {
           const error = new Error(result.error || "The request was rejected.");
           error.result = result;
@@ -61,10 +76,17 @@ async function apiRequest(payload) {
     }
     throw new Error("The shared draft service did not confirm the request.");
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("The save confirmation timed out. Your edits are still kept on this device.");
+    if (controller.signal.aborted) {
+      const uncertain = new Error(approval
+        ? "Approval confirmation is delayed; it may already have completed. Retry to check the same request safely."
+        : "The save confirmation timed out. Your edits are still kept on this device.");
+      uncertain.code = "REQUEST_UNCONFIRMED";
+      throw uncertain;
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
+    controller.abort();
   }
 }
 
@@ -1177,8 +1199,8 @@ async function applySharedDrafts(event) {
       button.textContent = "Apply anyway";
       return;
     }
-    status.className = "meeting-edit-status error";
-    status.textContent = `Unable to apply: ${error.message}`;
+    status.className = "meeting-edit-status " + (error.code === "REQUEST_UNCONFIRMED" ? "warning" : "error");
+    status.textContent = error.code === "REQUEST_UNCONFIRMED" ? error.message : `Unable to apply: ${error.message}`;
   } finally {
     button.disabled = false;
   }

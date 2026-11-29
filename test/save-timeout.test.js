@@ -9,9 +9,10 @@ function service(fetch) {
   const timers = new Map();
   const scripts = [];
   let id = 0;
+  let request = 0;
   const context = vm.createContext({
     WRITE_ENDPOINT: "https://example.test/exec", AbortController, URLSearchParams,
-    Date, Math, fetch, window: {}, newSaveRequestId: () => "test_request_123",
+    Date, Math, fetch, window: {}, newSaveRequestId: () => `test_request_${++request}`,
     setTimeout: (callback, delay) => { timers.set(++id, { callback, delay }); return id; },
     clearTimeout: timer => timers.delete(timer),
     document: {
@@ -20,8 +21,8 @@ function service(fetch) {
     },
   });
   vm.runInContext(app.slice(app.indexOf("async function apiRequest("), app.indexOf("async function fetchSharedDrafts(")), context);
-  return { context, timers, scripts, expire() {
-    [...timers.values()].find(timer => timer.delay === 30000).callback();
+  return { context, timers, scripts, expire(delay = 30000) {
+    [...timers.values()].find(timer => timer.delay === delay).callback();
   } };
 }
 
@@ -32,6 +33,50 @@ test("an unresponsive POST is aborted, rejects, and releases its deadline timer"
   const pending = s.context.apiRequest({ action: "saveDraft", requestId: "same_request_123" });
   s.expire();
   await assert.rejects(pending, /timed out.*kept on this device/);
+  assert.equal(s.timers.size, 0);
+});
+
+test("a receipt confirms approval even while its POST response is still hanging", async () => {
+  const s = service(() => new Promise(() => {}));
+  const pending = s.context.apiRequest({ action: "applyDrafts", pin: "1234", selections: [] });
+  assert.ok([...s.timers.values()].some(timer => timer.delay === 120000));
+  assert.equal(s.scripts.length, 1, "receipt polling starts without waiting for POST");
+  const query = new URL(s.scripts[0].src).searchParams;
+  s.context.window[query.get("callback")]({ ok: true, applied: true });
+  assert.equal((await pending).applied, true);
+  assert.equal(s.context.apiRequest.pendingApprovals.size, 0);
+  assert.equal(s.timers.size, 0);
+});
+
+test("an uncertain approval retries the same operation without caching its PIN", async () => {
+  const sent = [];
+  const s = service(async (_, options) => { sent.push(JSON.parse(options.body)); });
+  const payload = { action: "reconcileSheet", pin: "1234", choices: [{ field: "Title 4" }] };
+  const first = s.context.apiRequest(payload);
+  s.expire(120000);
+  await assert.rejects(first, error => error.code === "REQUEST_UNCONFIRMED" && /may already have completed/.test(error.message));
+  assert.ok(![...s.context.apiRequest.pendingApprovals.keys()][0].includes("1234"));
+  const retry = s.context.apiRequest(payload);
+  assert.equal(sent[0].requestId, sent[1].requestId);
+  const query = new URL(s.scripts[0].src).searchParams;
+  s.context.window[query.get("callback")]({ ok: true });
+  await retry;
+  assert.equal(s.context.apiRequest.pendingApprovals.size, 0);
+});
+
+test("a temporary receipt failure is retried within the operation deadline", async () => {
+  const s = service(async () => ({}));
+  const pending = s.context.apiRequest({ action: "applyDrafts" });
+  s.scripts[0].onerror();
+  await new Promise(setImmediate);
+  const delay = [...s.timers.entries()].find(([, timer]) => timer.delay === 500);
+  s.timers.delete(delay[0]);
+  delay[1].callback();
+  await new Promise(setImmediate);
+  assert.equal(s.scripts.length, 1);
+  const query = new URL(s.scripts[0].src).searchParams;
+  s.context.window[query.get("callback")]({ ok: true });
+  await pending;
   assert.equal(s.timers.size, 0);
 });
 
