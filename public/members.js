@@ -132,22 +132,24 @@
     }
   }
 
-  function isPaid(person, on) {
-    return Boolean(on && person.yttm_member_terms.some(term => term.starts_on <= on && term.ends_on >= on));
+  function activeTerms(person, on) {
+    return on ? person.yttm_member_terms.filter(term => term.starts_on <= on && term.ends_on >= on) : [];
   }
 
   function renderList() {
     const query = find("member-search").value.trim().toLocaleLowerCase();
     const on = dateInput.value;
-    const paidCount = members.filter(person => isPaid(person, on)).length;
+    const roster = members.map(person => ({ person, terms: activeTerms(person, on) }));
+    const paidCount = roster.filter(({ terms }) => terms.length).length;
     find("paid-count").textContent = on ? `${paidCount} paid ${paidCount === 1 ? "member" : "members"} on ${on}` : "Choose a date to check paid membership.";
-    const results = members.filter(person =>
+    const results = roster.filter(({ person }) =>
       [person.english_name, person.korean_name].some(name => name.toLocaleLowerCase().includes(query))
-    ).sort((left, right) => Number(isPaid(right, on)) - Number(isPaid(left, on)) ||
-      left.english_name.localeCompare(right.english_name));
-    find("member-rows").innerHTML = results.length ? results.map(person => `
+    ).sort((left, right) => Number(Boolean(right.terms.length)) - Number(Boolean(left.terms.length)) ||
+      left.person.english_name.localeCompare(right.person.english_name));
+    find("member-rows").innerHTML = results.length ? results.map(({ person, terms }) => `
       <li><button type="button" class="secondary-button" data-open-member="${escapeHtml(person.id)}">${escapeHtml(person.english_name)}</button>
-      <span>${escapeHtml(person.korean_name)}</span><span>${on ? (isPaid(person, on) ? "Paid" : "No paid period") : ""}</span></li>`
+      <span>${escapeHtml(person.korean_name)}</span><span>${on ? (terms.length ? "Paid" : "No paid period") : ""}</span>
+      ${terms.map(term => `<span>${escapeHtml(term.starts_on)} to ${escapeHtml(term.ends_on)}</span>`).join("")}</li>`
     ).join("") : '<li>No members found.</li>';
   }
 
