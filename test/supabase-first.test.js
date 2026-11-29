@@ -225,6 +225,29 @@ test("Supabase approval skips old empty sections and removes the approved field 
   assert.deepEqual(drafts.bases, { [meetingDate]: { roles: { Timer: "" } } });
 });
 
+test("failed verified Sheet reads do not use the public CSV for approval or replace the approved snapshot", async () => {
+  let publicReads = 0;
+  const context = dashboard({
+    window: { YTTM_CONFIG: { writeEndpoint: "https://example.test" } },
+    snapshot,
+    fetch: async () => {
+      publicReads++;
+      return { ok: true, text: async () => rolesCsv.replace("Member 0", "") };
+    },
+  });
+  vm.runInContext(`
+    jsonpRequest = async () => { throw new Error("Read timed out"); };
+    state.sheetPayload = snapshot;
+    renderSheetPayload = () => { throw new Error("The approved snapshot must stay visible"); };
+  `, context);
+  await context.loadLiveSheet(snapshot, 0);
+  assert.equal(publicReads, 0);
+  assert.equal(vm.runInContext("state.sheetPayload === snapshot", context), true);
+  assert.equal(context.pendingApprovalEntries().length, 0);
+  await context.fetchPublicSheets();
+  assert.equal(publicReads, 2);
+});
+
 test("live Sheet values replace the initial display and unapproved editable values enter the approval list", async () => {
   const roles = ["Date,2026-11-29", "Chairperson,", ...Array.from({ length: 9 }, (_, i) => `Role ${i},`)].join("\n");
   const live = { rolesCsv: roles.replace("Chairperson,", "Chairperson,William"), agendaCsv: "" };

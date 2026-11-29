@@ -142,7 +142,7 @@ function captureSheetBaseValues(rolesRows) {
   state.sheetBaseValues = values;
 }
 
-async function fetchPublicSheets() {
+async function fetchPublicSheets({ allowPublicFallback = true } = {}) {
   if (WRITE_ENDPOINT) {
     try {
       const livePayload = await jsonpRequest("getSheets");
@@ -151,9 +151,11 @@ async function fetchPublicSheets() {
       }
       if (livePayload?.error) console.warn("Live sheet endpoint returned an error.", livePayload.error);
     } catch (error) {
+      if (!allowPublicFallback) throw error;
       console.warn("Live sheet endpoint unavailable; using the public read-only sheets endpoint.", error);
     }
   }
+  if (!allowPublicFallback) throw new Error("The live Google Sheets read could not be verified.");
   const base = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq`;
   const stamp = Date.now();
   const [rolesResponse, agendaResponse] = await Promise.all([
@@ -264,7 +266,7 @@ function pendingApprovalEntries() {
 
 async function loadLiveSheet(payload, loadVersion, compareApproved = true) {
   try {
-    const live = await fetchPublicSheets();
+    const live = await fetchPublicSheets({ allowPublicFallback: false });
     if (loadVersion !== dashboardLoadVersion) return;
     const rows = parseCsv(live.rolesCsv);
     if (rows.length < 10) throw new Error("26_Roles is empty.");
@@ -1757,6 +1759,8 @@ function applyConfirmedDraft(result, meetingDate, section, updates) {
 
 async function loadDashboard(force = false, waitForLive = false) {
   const loadVersion = ++dashboardLoadVersion;
+  sheetDifferences = [];
+  if (state.model) renderDraftSyncState();
   const bookingWriteVersion = libraryBookingWriteVersion;
   loadingLibraryBookings = true;
   document.getElementById("libraryBookingStatus").disabled = true;
