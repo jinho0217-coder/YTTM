@@ -11,7 +11,7 @@ function service(fetch) {
   let id = 0;
   let request = 0;
   const context = vm.createContext({
-    WRITE_ENDPOINT: "https://example.test/exec", AbortController, URLSearchParams,
+    WRITE_ENDPOINT: "https://example.test/exec", AbortController, AbortSignal, URLSearchParams,
     Date, Math, fetch, window: {}, newSaveRequestId: () => `test_request_${++request}`,
     setTimeout: (callback, delay) => { timers.set(++id, { callback, delay }); return id; },
     clearTimeout: timer => timers.delete(timer),
@@ -104,4 +104,24 @@ test("a confirmed request preserves its saved ID and clears both timers", async 
   assert.equal((await pending).ok, true);
   assert.equal(s.timers.size, 0);
   assert.equal(s.scripts.length, 0);
+});
+
+test("the JSON transport confirms a durable receipt without creating any Google script tags", async () => {
+  const calls = [];
+  const s = service(async (url, options) => {
+    const data = JSON.parse(options.body);
+    calls.push({ url, data, options });
+    return { ok: true, json: async () => data.action === "status"
+      ? { ok: true, draft: true, drafts: { revision: 812 } }
+      : { ok: false, pending: true } };
+  });
+  s.context.window.YTTM_CONFIG = { syncEndpoint: "https://example.test/relay", publishableKey: "public-key" };
+  const result = await s.context.apiRequest({ action: "saveDraft", requestId: "saved_request_123" });
+  assert.equal(result.drafts.revision, 812);
+  assert.equal(s.scripts.length, 0);
+  assert.ok(calls.every(call => call.url === "https://example.test/relay"));
+  assert.ok(calls.every(call => call.options.headers.apikey === "public-key"));
+  assert.equal(calls[0].options.mode, undefined);
+  assert.equal(calls[1].data.requestId, "saved_request_123");
+  assert.equal(s.timers.size, 0);
 });

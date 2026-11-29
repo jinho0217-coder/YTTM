@@ -1,5 +1,23 @@
 # YTTM Google Sheets write service
 
+## Browser JSON transport (2026-11-29)
+
+Deploy `supabase/functions/yttm-dashboard` before enabling `syncEndpoint` in
+`public/config.js`. It checks the dashboard's public API key, reads drafts and
+durable receipts from Supabase, and forwards new writes to the fixed Apps Script
+URL. Apps Script retains PIN checks, field allowlists, and conflict checks.
+Service keys stay on the server; no new database grants or policies are needed.
+
+Keep `writeEndpoint` unchanged: it identifies existing localStorage save queues
+and provides the legacy fallback. With `syncEndpoint` enabled, network failures
+are retried on reload using their original IDs. Committed saves return receipts
+without issuing another Google write.
+
+For timeouts, check `yttm_save_receipts` and `yttm_primary_state` before retrying
+or discarding edits. The database receipt is authoritative; Google's operation
+cache is a fallback for rejections and PIN changes. An outbox job with
+`yttm_sheet_outbox.state = 'done'` confirms approved values reached Google Sheets.
+
 ## 예정 배정 및 참석자 명단 (2026-10-26)
 
 - 웹사이트 배포 시 `public/meeting-people.js`도 `app.js`, `index.html`, `styles.css`와 함께 포함합니다.

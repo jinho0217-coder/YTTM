@@ -1,0 +1,81 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const core = import("../supabase/functions/yttm-dashboard/core.mjs");
+
+async function service({ committed = false, google = async () => Response.json({ ok: true }), now = Date.now() } = {}) {
+  const { createHandler } = await core;
+  const calls = [];
+  const drafts = { revision: 812, meetings: { "2026-11-29": { speeches: { "Project 2": "Ice breaker" } } }, fieldVersions: {} };
+  const handler = createHandler({
+    publishableKey: "public-test-key", upstream: "https://example.test/apps-script",
+    db: async path => {
+      if (path.startsWith("yttm_primary_state")) return [{ payload: drafts }];
+      return committed ? [{ result: { ok: true, applied: false, updated: 1 } }] : [];
+    },
+    fetchImpl: async (url, options) => { calls.push({ url, options }); return google(url, options); },
+  });
+  const send = async (data, key = "public-test-key") => {
+    const response = await handler(new Request("https://example.test/relay", {
+      method: "POST", headers: { apikey: key }, body: JSON.stringify(data),
+    }));
+    return { status: response.status, data: await response.json() };
+  };
+  return { send, handler, calls, drafts, requestId: `${now}_persisted_save` };
+}
+
+test("the actual lost acknowledgement is recovered from its durable receipt without Google", async () => {
+  const s = await service({ committed: true, google: () => assert.fail("must not contact Google") });
+  const result = await s.send({ action: "status", requestId: s.requestId });
+  assert.equal(result.data.ok, true);
+  assert.equal(result.data.draft, true);
+  assert.equal(result.data.drafts.meetings["2026-11-29"].speeches["Project 2"], "Ice breaker");
+  assert.equal(result.data.revision, 812);
+  assert.equal(s.calls.length, 0);
+});
+
+test("retrying a committed save returns the receipt without forwarding a duplicate write", async () => {
+  const s = await service({ committed: true });
+  const result = await s.send({ action: "saveDraft", requestId: s.requestId });
+  assert.equal(result.data.ok, true);
+  assert.equal(s.calls.length, 0);
+});
+
+test("shared drafts use the authoritative database without Google callbacks", async () => {
+  const s = await service();
+  const result = await s.send({ action: "getDrafts" });
+  assert.deepEqual(result.data.drafts, s.drafts);
+  assert.equal(s.calls.length, 0);
+});
+
+test("new writes preserve their ID and conflict/PIN checks in the existing service", async () => {
+  const s = await service({ google: async () => Response.json({ ok: false, code: "DRAFT_CHANGED", error: "Conflict" }) });
+  const payload = { action: "saveDraft", requestId: s.requestId, updates: { "Project 2": "Ice breaker" }, fieldVersions: { "Project 2": 3 } };
+  const result = await s.send(payload);
+  assert.equal(result.data.code, "DRAFT_CHANGED");
+  assert.equal(s.calls[0].options.method, "POST");
+  assert.deepEqual(JSON.parse(s.calls[0].options.body), payload);
+});
+
+test("a new pending operation does not fan out more Google requests", async () => {
+  const s = await service();
+  const result = await s.send({ action: "status", requestId: s.requestId });
+  assert.equal(result.data.pending, true);
+  assert.equal(s.calls.length, 0);
+});
+
+test("server rejections are recovered from Google's cache when no durable receipt exists", async () => {
+  const s = await service({ now: Date.now() - 20000, google: async () => Response.json({ ok: false, error: "Incorrect administrator PIN." }) });
+  const result = await s.send({ action: "status", requestId: s.requestId });
+  assert.match(result.data.error, /Incorrect/);
+  assert.equal(s.calls[0].options.method, "GET");
+});
+
+test("unsupported actions, invalid IDs and missing API keys never reach Google or privileged mutations", async () => {
+  const s = await service();
+  assert.equal((await s.send({ action: "saveDraft", requestId: "bad" })).status, 400);
+  assert.equal((await s.send({ action: "getDrafts" }, "wrong")).status, 401);
+  assert.equal((await s.send({ action: "runSQL" })).status, 400);
+  assert.equal(s.calls.length, 0);
+  const preflight = await s.handler(new Request("https://example.test/relay", { method: "OPTIONS" }));
+  assert.match(preflight.headers.get("access-control-allow-headers"), /apikey/);
+});

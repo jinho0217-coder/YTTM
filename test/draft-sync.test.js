@@ -8,7 +8,7 @@ const sync = fs.readFileSync(path.join(__dirname, "../public/draft-sync.js"), "u
 const key = "2099-01-01|theme|Theme";
 const tick = () => new Promise(setImmediate);
 
-function client(storage = new Map()) {
+function client(storage = new Map(), config = {}) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, { open: id === "meetingEditDialog", classList: { toggle() {} } });
@@ -22,7 +22,7 @@ function client(storage = new Map()) {
   const requests = [];
   const context = vm.createContext({
     state, Date, Math, console, WRITE_ENDPOINT: "test-service", dashboardLoadVersion: 0,
-    window: { YTTM_CONFIG: { writeEndpoint: "test-service" }, confirm: () => false },
+    window: { YTTM_CONFIG: { writeEndpoint: "test-service", ...config }, confirm: () => false },
     localStorage: {
       getItem: name => storage.get(name),
       setItem: (name, value) => storage.set(name, value),
@@ -131,6 +131,20 @@ test("network failure keeps the local edit, shows an error, and supports retry",
   c.requests[1].resolve(confirmation("Keep me", 1));
   await tick();
   assert.equal(c.context.queue.length, 0);
+});
+
+test("the JSON endpoint automatically retries restored errors with the original persisted ID", async () => {
+  const c = client();
+  await c.save("Ice breaker");
+  c.requests[0].reject(new Error("Confirmation timed out"));
+  await tick();
+  const restored = client(c.storage, { syncEndpoint: "json-service" });
+  assert.equal(restored.context.queue[0].status, "queued");
+  void restored.context.flushLocalSaves();
+  assert.equal(restored.requests[0].payload.requestId, c.requests[0].payload.requestId);
+  restored.requests[0].resolve(confirmation("Ice breaker", 1));
+  await tick();
+  assert.equal(restored.context.queue.length, 0);
 });
 
 test("conflicts retain all local edits and cannot silently overwrite someone else's work", async () => {

@@ -47,19 +47,23 @@ async function apiRequest(payload) {
   try {
     // Apps Script may commit the write while its POST redirect remains stuck.
     // Receipt polling must not wait for that opaque response to finish.
-    void fetch(WRITE_ENDPOINT, {
+    let delivered;
+    const relay = window.YTTM_CONFIG?.syncEndpoint;
+    void fetch(relay || WRITE_ENDPOINT, {
       method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      ...(relay ? {} : { mode: "no-cors" }),
+      headers: relay ? { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey }
+        : { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ ...payload, requestId }),
       signal: controller.signal,
-    }).catch(() => {});
+    }).then(async response => { if (relay) delivered = await response.json(); }).catch(() => {});
     for (let attempt = 0; !controller.signal.aborted; attempt += 1) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
       if (controller.signal.aborted) break;
       let result;
       try {
-        result = await jsonpRequest("status", { requestId }, controller.signal);
+        result = delivered && !delivered.pending ? delivered
+          : await jsonpRequest("status", { requestId }, controller.signal);
       } catch (error) {
         if (controller.signal.aborted) break;
         continue;
@@ -92,6 +96,19 @@ async function apiRequest(payload) {
 
 function jsonpRequest(action, parameters = {}, signal) {
   if (!WRITE_ENDPOINT) return Promise.reject(new Error("The shared draft service is not configured."));
+  if (window.YTTM_CONFIG?.syncEndpoint) {
+    return fetch(window.YTTM_CONFIG.syncEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey },
+      body: JSON.stringify({ action, ...parameters }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(25000),
+      cache: "no-store",
+    }).then(async response => {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The meeting service is unavailable.");
+      return result;
+    });
+  }
   return new Promise((resolve, reject) => {
     const callback = `yttmJsonp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const script = document.createElement("script");

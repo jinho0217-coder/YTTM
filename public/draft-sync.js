@@ -9,7 +9,8 @@ function restoreLocalSaves() {
     const saved = JSON.parse(localStorage.getItem(LOCAL_SAVE_KEY) || "[]");
     if (!Array.isArray(saved)) return [];
     return saved.filter(item => item?.payload?.action === "saveDraft")
-      .map(item => ({ ...item, status: item.status === "sending" ? "queued" : item.status }));
+      .map(item => ({ ...item, status: item.status === "sending" ||
+        (item.status === "error" && window.YTTM_CONFIG?.syncEndpoint) ? "queued" : item.status }));
   } catch (error) {
     console.warn("Unable to restore pending edits.", error);
     return [];
