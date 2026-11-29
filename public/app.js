@@ -751,7 +751,7 @@ function showTableTopicSpeakers(meetingDate) {
   form.querySelector(".table-topic-sheet-location").textContent = `${meetingDate} · ${year.slice(2)}_Agenda!N42:N49`;
   status.insertAdjacentHTML("beforebegin", `<fieldset class="table-topic-speaker-fields">
     <legend class="sr-only">Speaker names</legend>
-    ${previousNames.map((name, index) => `<div class="meeting-edit-field"><label for="table-topic-speaker-${index}">Speaker ${index + 1}</label><input id="table-topic-speaker-${index}" data-speaker-name maxlength="100" value="${escapeHtml(name)}" autocomplete="off"></div>`).join("")}
+    ${previousNames.map((name, index) => `<div class="meeting-edit-field"><label for="table-topic-speaker-${index}">Speaker ${index + 1}</label><input id="table-topic-speaker-${index}" data-speaker-name data-meeting-date="${escapeHtml(meetingDate)}" maxlength="100" value="${escapeHtml(name)}" autocomplete="off"></div>`).join("")}
     <button type="submit" class="primary-button" ${canEditActiveMeeting() ? "" : "disabled"}>Save speaker names</button>
   </fieldset>`);
   status.textContent = "";

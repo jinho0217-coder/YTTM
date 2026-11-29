@@ -292,57 +292,73 @@
     });
   });
 
-  const suggestions = document.createElement("datalist");
-  suggestions.id = "paidMemberSuggestions";
   const editor = document.getElementById("meetingEditDialog");
-  editor.append(suggestions);
+  const agenda = document.getElementById("agendaDetailsDialog");
+  const editors = [editor, agenda];
+  const lists = editors.map(dialog => {
+    const list = document.createElement("datalist");
+    list.id = dialog.id + "-paid-member-suggestions";
+    dialog.append(list);
+    return list;
+  });
   const namesByDate = new Map();
 
   function clearSuggestions() {
     namesByDate.clear();
-    suggestions.replaceChildren();
+    lists.forEach(list => list.replaceChildren());
+  }
+
+  function suggestionDate(input) {
+    if (input.matches("input[data-speaker-name]")) return input.dataset.meetingDate;
+    if (input.matches("input[data-edit-field]") && isAssignmentField(input.dataset.editField) && state.editMeeting) {
+      return sheetDateValue(state.editMeeting.date);
+    }
   }
 
   function suggestNames(event) {
     const input = event.target;
-    const meeting = state.editMeeting;
-    if (!input.matches("input[data-edit-field]") || !isAssignmentField(input.dataset.editField) || !meeting) return;
-    const on = sheetDateValue(meeting.date);
+    const on = suggestionDate(input);
+    if (!on) return;
+    const dialog = event.currentTarget;
+    const suggestions = lists[editors.indexOf(dialog)];
     input.setAttribute("list", suggestions.id);
+    if (suggestions.dataset.date !== on) {
+      suggestions.replaceChildren();
+      suggestions.dataset.date = on;
+    }
+    const show = names => {
+      if (!dialog.open || !dialog.contains(input) || document.activeElement !== input || suggestionDate(input) !== on) return;
+      if (suggestions.options.length === names.length && names.every((name, index) => suggestions.options[index]?.value === name)) return;
+      suggestions.replaceChildren(...names.map(name => new Option(name, name)));
+    };
     const cached = namesByDate.get(on);
     if (cached && cached.expires > Date.now()) {
       void cached.promise.then(names => {
-        if (namesByDate.get(on) === cached) showSuggestions(input, on, names);
+        if (namesByDate.get(on) === cached) show(names);
       });
       return;
     }
-    suggestions.replaceChildren();
     const url = new URL(endpoint);
     url.searchParams.set("date", on);
     const entry = { expires: Date.now() + 60_000, promise: null };
     entry.promise = fetch(url).then(async response => {
       if (!response.ok) throw new Error("Member suggestions are unavailable.");
-      return (await response.json()).names;
+      const { names } = await response.json();
+      return Array.isArray(names) ? names : [];
     }).catch(() => {
       if (namesByDate.get(on) === entry) namesByDate.delete(on);
       return [];
     });
     namesByDate.set(on, entry);
     void entry.promise.then(names => {
-      if (namesByDate.get(on) === entry) showSuggestions(input, on, names);
+      if (namesByDate.get(on) === entry) show(names);
     });
   }
 
-  function showSuggestions(input, on, names) {
-    if (!editor.open || document.activeElement !== input || !state.editMeeting || sheetDateValue(state.editMeeting.date) !== on) return;
-    if (suggestions.dataset.date === on && suggestions.options.length === names.length &&
-        names.every((name, index) => suggestions.options[index]?.value === name)) return;
-    suggestions.dataset.date = on;
-    suggestions.replaceChildren(...names.map(name => new Option(name, name)));
-  }
-
-  editor.addEventListener("focusin", suggestNames);
-  editor.addEventListener("input", suggestNames);
-  editor.addEventListener("close", () => suggestions.replaceChildren());
+  editors.forEach((dialog, index) => {
+    dialog.addEventListener("focusin", suggestNames);
+    dialog.addEventListener("input", suggestNames);
+    dialog.addEventListener("close", () => lists[index].replaceChildren());
+  });
 })();
 
