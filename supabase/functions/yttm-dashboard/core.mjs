@@ -4,7 +4,7 @@ const validId = value => typeof value === "string" && /^[A-Za-z0-9_-]{8,80}$/.te
 const headers = {
   "Content-Type": "application/json", "Cache-Control": "no-store",
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "apikey, content-type",
+  "Access-Control-Allow-Headers": "apikey, content-type, x-yttm-sync-status",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -58,6 +58,10 @@ export function createHandler({ db, saveDraft, upstream, publishableKey, fetchIm
     // writes still go through the existing server's PIN and conflict checks.
     if (request.headers.get("apikey") !== publishableKey) return reply({ ok: false, error: "Invalid API key." }, 401);
     let data;
+    const tracksSheetSync = request.headers.get("x-yttm-sync-status") === "1";
+    const operationReply = result => reply(!tracksSheetSync && result.ok && result.applied && result.syncPending
+      ? { ok: false, pending: true }
+      : result);
     try {
       const body = await request.text();
       if (body.length > 65536) return reply({ ok: false, error: "Request too large." }, 413);
@@ -69,26 +73,30 @@ export function createHandler({ db, saveDraft, upstream, publishableKey, fetchIm
       if (data.action === "getDrafts") return reply({ ok: true, drafts: await drafts() });
       if (data.action === "saveDraft" && saveDraft) {
         const saved = await saveDraft(data);
-        if (saved) return reply(saved);
+        if (saved) return operationReply(saved);
       }
       if (data.action === "status" || data.action === "saveDraft") {
         const saved = await receipt(data.requestId);
-        if (saved) return reply(saved);
+        if (saved) return operationReply(saved);
       }
       if (data.action === "status") {
         // Give a new operation time to commit before consulting Google's
         // short-lived cache (needed for rejections and PIN-change receipts).
         const started = Number(data.requestId.split("_")[0]);
         if (Number.isFinite(started) && Date.now() - started < 8000) return reply({ ok: false, pending: true });
-        try { return reply(await google(data, 5000)); }
+        try { return operationReply(await google(data, 5000)); }
         catch { return reply({ ok: false, pending: true }); }
       }
       try {
-        return reply(await google(data, mutations.has(data.action) ? 45000 : 20000));
+        const result = await google(data, mutations.has(data.action) ? 45000 : 20000);
+        if (result.ok && result.applied && data.requestId) {
+          return operationReply(await receipt(data.requestId) || result);
+        }
+        return operationReply(result);
       } catch (error) {
         if (mutations.has(data.action)) {
           const saved = await receipt(data.requestId);
-          if (saved) return reply(saved);
+          if (saved) return operationReply(saved);
           return reply({ ok: false, pending: true });
         }
         throw error;

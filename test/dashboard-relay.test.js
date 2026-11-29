@@ -2,6 +2,26 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const core = import("../supabase/functions/yttm-dashboard/core.mjs");
 
+test("older tabs keep polling while newer tabs can track an approved job", async () => {
+  const { createHandler } = await core;
+  let state = "pending";
+  const handler = createHandler({
+    publishableKey: "public-test-key",
+    db: async path => path.startsWith("yttm_sheet_outbox")
+      ? [{ state }] : [{ result: { ok: true, applied: true, syncJob: 23 } }],
+  });
+  const status = async tracks => (await handler(new Request("https://example.test", {
+    method: "POST",
+    headers: { apikey: "public-test-key", "X-YTTM-Sync-Status": tracks ? "1" : "" },
+    body: JSON.stringify({ action: "status", requestId: "approval_test_23" }),
+  }))).json();
+  assert.deepEqual(await status(false), { ok: false, pending: true });
+  assert.equal((await status(true)).syncPending, true);
+  state = "done";
+  assert.equal((await status(false)).syncPending, false);
+  assert.equal((await status(true)).syncPending, false);
+});
+
 async function service({ committed = false, google = async () => Response.json({ ok: true }), now = Date.now() } = {}) {
   const { createHandler } = await core;
   const calls = [];

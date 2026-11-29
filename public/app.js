@@ -52,7 +52,7 @@ async function apiRequest(payload) {
     const submission = fetch(relay || WRITE_ENDPOINT, {
       method: "POST",
       ...(relay ? {} : { mode: "no-cors" }),
-      headers: relay ? { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey }
+      headers: relay ? { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey, "X-YTTM-Sync-Status": "1" }
         : { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ ...payload, requestId }),
       signal: controller.signal,
@@ -107,7 +107,7 @@ function jsonpRequest(action, parameters = {}, signal) {
   if (window.YTTM_CONFIG?.syncEndpoint) {
     return fetch(window.YTTM_CONFIG.syncEndpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey },
+      headers: { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey, "X-YTTM-Sync-Status": "1" },
       body: JSON.stringify({ action, ...parameters }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(25000),
       cache: "no-store",
@@ -840,7 +840,157 @@ function showRoleDetails(assignment) {
   setText("agendaDialogEyebrow", "ROLE RESPONSIBILITIES");
   setText("agendaDialogTitle", assignment.role);
   document.getElementById("agendaDialogDetails").innerHTML = `
-    <div class="agenda-dialog-owner-row"><p class="agenda-dialog-own…1697 tokens truncated….disabled = icon.dataset.occupied !== "true";
+    <div class="agenda-dialog-owner-row"><p class="agenda-dialog-owner">Assigned to · <strong>${isTentative(assignment.rawValue) ? "◷ " : ""}${escapeHtml(assignment.member)}${guestRoleIcon(assignment.rawValue)}</strong></p><span data-inline-edit-slot></span></div>
+    ${roleDutiesHtml(assignment.role)}`;
+  document.getElementById("agendaDetailsDialog").showModal();
+}
+
+function showThemeDetails(label, value) {
+  configureDetailsEditor();
+  setText("agendaDialogEyebrow", "MEETING THEME");
+  setText("agendaDialogTitle", label);
+  document.getElementById("agendaDialogDetails").innerHTML = `<div class="theme-detail-row"><div class="theme-detail-value ${value ? "" : "pending"}">${escapeHtml(value || "Pending")}</div><span data-inline-edit-slot></span></div>`;
+  configureDetailsEditor("theme", label);
+  document.getElementById("agendaDetailsDialog").showModal();
+}
+
+function showAwardDetails(label, value) {
+  configureDetailsEditor();
+  setText("agendaDialogEyebrow", "MEETING AWARD");
+  setText("agendaDialogTitle", AWARD_DISPLAY_LABELS[label] || label);
+  document.getElementById("agendaDialogDetails").innerHTML = `<div class="award-detail-row"><div class="award-detail-value ${value ? "" : "pending"}">${escapeHtml(value || "Not selected")}</div><span data-inline-edit-slot></span></div>`;
+  configureDetailsEditor("awards", label);
+  document.getElementById("agendaDetailsDialog").showModal();
+}
+
+let suppressLongPressClickUntil = 0;
+function addMobileLongPress(element, openEditor) {
+  let timer = null;
+  let triggered = false;
+  let startX = 0;
+  let startY = 0;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+    triggered = false;
+    element.classList.remove("long-pressing");
+  };
+  element.addEventListener("touchstart", event => {
+    if (event.touches.length !== 1 || !canEditActiveMeeting() || window.innerWidth > 700) return;
+    const touch = event.touches[0];
+    triggered = false;
+    startX = touch.clientX;
+    startY = touch.clientY;
+    timer = window.setTimeout(() => {
+      timer = null;
+      triggered = true;
+      element.classList.add("long-pressing");
+      navigator.vibrate?.(35);
+    }, 480);
+    window.setTimeout(() => { if (timer) element.classList.add("long-pressing"); }, 260);
+  }, { passive: true });
+  element.addEventListener("touchmove", event => {
+    if ((!timer && !triggered) || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) cancel();
+  }, { passive: true });
+  element.addEventListener("touchend", () => {
+    const shouldOpen = triggered;
+    cancel();
+    if (!shouldOpen) return;
+    suppressLongPressClickUntil = Date.now() + 700;
+    window.getSelection()?.removeAllRanges();
+    window.setTimeout(() => {
+      openEditor();
+      window.getSelection()?.removeAllRanges();
+    }, 0);
+  }, { passive: true });
+  element.addEventListener("touchcancel", cancel, { passive: true });
+  element.addEventListener("contextmenu", event => {
+    if (window.innerWidth <= 700) event.preventDefault();
+  });
+}
+
+function activeMeeting() {
+  if (!state.model) return null;
+  return state.model.regularMeetings[state.model.comingMeetingIndex + state.meetingOffset] || null;
+}
+
+function initializeLibrarySettings() {
+  const get = id => document.getElementById(id);
+  const dialog = get("librarySettingsDialog");
+  const accessForm = get("libraryAccessForm");
+  const credentialForm = get("libraryCredentialForm");
+  const controls = get("librarySettingsControls");
+  const actions = get("libraryAccountActions");
+  const toggle = get("libraryAutoSwitch");
+  const bookingForm = get("libraryBookingForm");
+  const bookingDate = get("libraryBookingDate");
+  const runButton = get("libraryRunBooking");
+  const slots = [...dialog.querySelectorAll("[data-library-slot]")];
+  let accessKey = "";
+  let slot;
+  let pending = false;
+  async function update(operation, fields = {}) {
+    if (pending) return;
+    pending = true;
+    setText("librarySettingsStatus", "Working…");
+    try {
+      const result = await libraryRequest({ action: "librarySettings", operation, accessKey, ...fields });
+      if (!dialog.open) return;
+      toggle.setAttribute("aria-checked", String(result.enabled));
+      setText("libraryAutoState", result.enabled ? "On" : "Off");
+      for (const icon of slots) {
+        const occupied = result.slots.includes(Number(icon.dataset.librarySlot));
+        icon.dataset.occupied = String(occupied);
+        icon.setAttribute("aria-label", `Account ${icon.dataset.librarySlot}, ${occupied ? "registered" : "empty"}`);
+      }
+      controls.hidden = false;
+      accessForm.hidden = true;
+      actions.hidden = true;
+      credentialForm.hidden = true;
+      runButton.disabled = result.slots.length === 0;
+      setText("librarySettingsStatus", operation === "check" ? "Reservation check queued. Refresh after the workflow finishes." : "");
+    } catch (error) {
+      setText("librarySettingsStatus", error.message);
+    } finally {
+      pending = false;
+    }
+  }
+  get("closeLibrarySettings").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    accessKey = "";
+    accessForm.reset();
+    credentialForm.reset();
+    accessForm.hidden = false;
+    controls.hidden = true;
+    setText("librarySettingsStatus", "");
+  });
+  accessForm.onsubmit = event => {
+    event.preventDefault();
+    if (pending) return;
+    accessKey = accessForm.elements.accessKey.value;
+    accessForm.reset();
+    update("read");
+  };
+  toggle.onclick = () => update("toggle", { enabled: toggle.getAttribute("aria-checked") !== "true" });
+  bookingDate.oninput = () => bookingDate.setCustomValidity("");
+  bookingForm.onsubmit = event => {
+    event.preventDefault();
+    if (pending) return;
+    const date = bookingDate.value;
+    if (new Date(date + "T00:00:00Z").getUTCDay() !== 0) {
+      bookingDate.setCustomValidity("Choose a Sunday.");
+      bookingDate.reportValidity();
+      return;
+    }
+    update("check", { date });
+  };
+  for (const icon of slots) icon.onclick = () => {
+    if (pending) return;
+    slot = Number(icon.dataset.librarySlot);
+    setText("libraryAccountQuestion", `Manage account ${slot}`);
+    get("deleteLibraryAccount").disabled = icon.dataset.occupied !== "true";
     actions.hidden = false;
     credentialForm.reset();
     credentialForm.hidden = true;
