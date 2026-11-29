@@ -33,7 +33,16 @@
       </section>
       <section data-member-detail hidden>
         <button type="button" class="secondary-button" data-admin-members>Back to Members</button>
-        <h3 data-member-heading>Member Details</h3>
+        <h3 data-member-heading tabindex="-1">Member Details</h3>
+        <section data-member-terms hidden>
+          <h4>Paid Membership Periods</h4>
+          <ul class="members-list" data-member-periods></ul>
+          <form class="members-actions" data-term-form>
+            <label>Start Date <input name="starts_on" type="date" required></label>
+            <label>End Date <input name="ends_on" type="date" required></label>
+            <button class="secondary-button">Record Paid Period</button>
+          </form>
+        </section>
         <form data-member-form>
           <div class="members-fields">
             <label>Name <input name="english_name" maxlength="100" required></label>
@@ -47,15 +56,6 @@
           <label>Activity Notes <textarea name="activity_notes" maxlength="10000" rows="4"></textarea></label>
           <button class="primary-button">Save Member</button>
         </form>
-        <section data-member-terms hidden>
-          <h4>Paid Membership Periods</h4>
-          <ul class="members-list" data-member-periods></ul>
-          <form class="members-actions" data-term-form>
-            <label>Start Date <input name="starts_on" type="date" required></label>
-            <label>End Date <input name="ends_on" type="date" required></label>
-            <button class="secondary-button">Record Paid Period</button>
-          </form>
-        </section>
       </section>
       <form data-admin-pin-form hidden>
         <h3>Change Password</h3>
@@ -201,7 +201,12 @@
     ).join("") : "<li>No paid periods recorded.</li>";
     renderActivity();
     show(find("member-detail"));
-    memberForm.elements.english_name.focus();
+    if (member) {
+      admin.scrollTop = 0;
+      find("member-heading").focus({ preventScroll: true });
+    } else {
+      memberForm.elements.english_name.focus();
+    }
   }
 
   function showPassword() {
@@ -338,3 +343,4 @@
   editor.addEventListener("input", suggestNames);
   editor.addEventListener("close", () => suggestions.replaceChildren());
 })();
+
