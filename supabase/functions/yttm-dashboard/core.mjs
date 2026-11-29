@@ -8,7 +8,7 @@ const headers = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-export function createHandler({ db, upstream, publishableKey, fetchImpl = fetch }) {
+export function createHandler({ db, saveDraft, upstream, publishableKey, fetchImpl = fetch }) {
   const reply = (data, status = 200) => new Response(JSON.stringify(data), { status, headers });
   async function drafts() {
     const [state] = await db("yttm_primary_state?id=eq.true&select=payload");
@@ -67,6 +67,10 @@ export function createHandler({ db, upstream, publishableKey, fetchImpl = fetch 
         return reply({ ok: false, error: "A valid request ID is required." }, 400);
       }
       if (data.action === "getDrafts") return reply({ ok: true, drafts: await drafts() });
+      if (data.action === "saveDraft" && saveDraft) {
+        const saved = await saveDraft(data);
+        if (saved) return reply(saved);
+      }
       if (data.action === "status" || data.action === "saveDraft") {
         const saved = await receipt(data.requestId);
         if (saved) return reply(saved);

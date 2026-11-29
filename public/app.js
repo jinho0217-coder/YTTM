@@ -49,7 +49,7 @@ async function apiRequest(payload) {
     // Receipt polling must not wait for that opaque response to finish.
     let delivered;
     const relay = window.YTTM_CONFIG?.syncEndpoint;
-    void fetch(relay || WRITE_ENDPOINT, {
+    const submission = fetch(relay || WRITE_ENDPOINT, {
       method: "POST",
       ...(relay ? {} : { mode: "no-cors" }),
       headers: relay ? { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey }
@@ -57,6 +57,14 @@ async function apiRequest(payload) {
       body: JSON.stringify({ ...payload, requestId }),
       signal: controller.signal,
     }).then(async response => { if (relay) delivered = await response.json(); }).catch(() => {});
+    if (relay && payload.action === "saveDraft") {
+      let initialWait;
+      try {
+        await Promise.race([submission, new Promise(resolve => { initialWait = setTimeout(resolve, 1500); })]);
+      } finally {
+        clearTimeout(initialWait);
+      }
+    }
     for (let attempt = 0; !controller.signal.aborted; attempt += 1) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
       if (controller.signal.aborted) break;
