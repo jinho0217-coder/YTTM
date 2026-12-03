@@ -1564,7 +1564,9 @@ function initializeLibraryBookingMarks() {
 function libraryBookingDefaultStatus(bookingDate, now = new Date()) {
   const today = sheetDateValue(now);
   if (!bookingDate || bookingDate < today) return "unknown";
-  const [year, month, day] = today.split("-").map(Number);
+  // Show the reminder one Korea calendar day after the usual opening date.
+  const yesterday = new Date(todayKst(now).getTime() - 24 * 60 * 60 * 1000);
+  const [year, month, day] = sheetDateValue(yesterday).split("-").map(Number);
   const lastDayNextMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const cutoff = new Date(Date.UTC(year, month, Math.min(day, lastDayNextMonth))).toISOString().slice(0, 10);
   return bookingDate <= cutoff ? "failed" : "needed";
