@@ -196,6 +196,10 @@ main { min-height: 80vh; }
 .status-banner.ready { display: none; }
 .admin-dialog [hidden] { display: none; }
 .local-save-panel { margin: 12px 0; padding: 14px 20px; color: #214f69; background: #edf7fc; border: 1px solid #bfdeed; border-radius: 10px; font-size: 13px; }
+@media (max-width: 760px) {
+  .local-save-panel { position: fixed; inset: auto 8px max(8px, env(safe-area-inset-bottom)) 8px; z-index: 15; margin: 0; max-height: 40vh; overflow: auto; box-shadow: 0 4px 18px #17252f38; }
+}
+@media print { .local-save-panel { display: none; } }
 .local-save-panel[hidden], .local-save-panel [hidden] { display: none; }
 .local-save-panel p { margin: 0 0 8px; }
 .local-save-panel.has-error { color: #6e3b10; background: #fff4df; border-color: #e9c278; }

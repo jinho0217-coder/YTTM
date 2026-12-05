@@ -20,7 +20,11 @@ function client(storage = new Map(), config = {}) {
     sharedDrafts: { revision: 0, meetings: {}, fieldVersions: {} },
   };
   const requests = [];
+  const timers = new Map();
+  let timerId = 0;
   const context = vm.createContext({
+    setTimeout: (run, delay) => { timers.set(++timerId, { run, delay }); return timerId; },
+    clearTimeout: timer => timers.delete(timer),
     state, Date, Math, console, WRITE_ENDPOINT: "test-service", dashboardLoadVersion: 0,
     window: { YTTM_CONFIG: { writeEndpoint: "test-service", ...config }, confirm: () => false },
     localStorage: {
@@ -36,24 +40,31 @@ function client(storage = new Map(), config = {}) {
     isAssignmentField: () => false,
     activeEditApiSection: () => "theme",
     sheetDateValue: () => "2099-01-01",
-    closeMeetingEditor: () => { element("meetingEditDialog").open = false; },
+    closeMeetingEditor: () => { state.waitingMeetingSave = null; element("meetingEditDialog").open = false; },
     apiRequest: payload => new Promise((resolve, reject) => requests.push({ payload, resolve, reject })),
     loadDashboard: async () => true,
   });
   vm.runInContext(sync, context);
   vm.runInContext(app.slice(app.indexOf("function applyConfirmedDraft("), app.indexOf("async function loadDashboard(")), context);
-  vm.runInContext(app.slice(app.indexOf("async function saveMeetingEditor("), app.indexOf("function openAdminApplyDialog(")), context);
+  vm.runInContext(app.slice(app.indexOf("function setMeetingEditorControls("), app.indexOf("function openAdminApplyDialog(")), context);
   vm.runInContext(`
     function renderDraftSyncState() { renderLocalSaveState(); }
     function renderSheetPayload() {
       state.displayed = state.sharedDrafts.meetings["2099-01-01"]?.theme?.Theme || "Original";
-      localSaves.forEach(item => { if ("Theme" in item.payload.updates) state.displayed = item.payload.updates.Theme; });
       renderDraftSyncState();
     }
     globalThis.queue = localSaves;
   `, context);
   return {
-    state, context, requests, storage, element,
+    state, context, requests, storage, element, timers,
+    enqueueAnother(value) {
+      context.enqueueDraftSave({
+        action:"saveDraft", meetingDate:"2099-01-01", section:"theme",
+        updates:{Theme:value}, baseValues:{Theme:"Original"},
+        fieldVersions:{Theme:context.localFieldVersions()[key] || 0},
+      });
+      context.renderSheetPayload();
+    },
     async save(value) {
       context.input = value;
       context.initial = state.displayed || "Original";
@@ -70,30 +81,35 @@ function confirmation(value, version) {
   } };
 }
 
-test("save updates the screen and closes the editor while the server is still pending", async () => {
+test("the editor stays open until Supabase confirms the shared draft", async () => {
   const c = client();
   await c.save("Instant");
-  assert.equal(c.element("meetingEditDialog").open, false);
-  assert.equal(c.state.displayed, "Instant");
+  assert.equal(c.element("meetingEditDialog").open, true);
+  assert.equal(c.element("saveMeetingEdit").disabled, true);
+  assert.equal(c.state.displayed ?? "Original", "Original");
   assert.equal(c.requests.length, 1);
   assert.equal(c.state.sharedDrafts.revision, 0, "server snapshot remains unconfirmed");
   assert.equal(c.context.queue.length, 1);
   assert.equal(c.element("applySheetsButton").disabled, true);
-  assert.match(c.element("localSaveMessage").textContent, /on this device.*background/);
+  assert.match(c.element("localSaveMessage").textContent, /Not shared yet.*background/);
   assert.ok([...c.storage.values()][0].includes("Instant"), "edit is durable before returning");
+  c.requests[0].resolve(confirmation("Instant", 1));
+  await tick();
+  assert.equal(c.element("meetingEditDialog").open, false);
+  assert.equal(c.state.displayed, "Instant");
 });
 
-test("rapid re-edits stay visible and reach the server in order with successive versions", async () => {
+test("rapid re-edits publish only confirmed values and reach the server in order", async () => {
   const c = client();
   await c.save("First");
-  await c.save("Second");
-  assert.equal(c.state.displayed, "Second");
+  c.enqueueAnother("Second");
+  assert.equal(c.state.displayed, "Original");
   assert.equal(c.requests.length, 1, "only one server write at a time");
   assert.equal(c.context.queue[1].payload.fieldVersions.Theme, 1);
   c.requests[0].resolve(confirmation("First", 1));
   await tick();
   assert.equal(c.requests.length, 2);
-  assert.equal(c.state.displayed, "Second", "old acknowledgement must not overwrite a newer local edit");
+  assert.equal(c.state.displayed, "First", "the second update is not shared yet");
   c.requests[1].resolve(confirmation("Second", 2));
   await tick();
   assert.equal(c.context.queue.length, 0);
@@ -122,10 +138,12 @@ test("network failure keeps the local edit, shows an error, and supports retry",
   await c.save("Keep me");
   c.requests[0].reject(new Error("Offline"));
   await tick();
-  assert.equal(c.state.displayed, "Keep me");
+  assert.equal(c.state.displayed ?? "Original", "Original");
   assert.equal(c.context.queue[0].status, "error");
   assert.equal(c.element("localSaveActions").hidden, false);
   assert.match(c.element("localSaveMessage").textContent, /Offline/);
+  assert.equal(c.element("meetingEditDialog").open, true);
+  assert.equal(c.element("saveMeetingEdit").textContent, "Retry sync");
   await c.context.retryLocalSaves();
   assert.equal(c.requests[1].payload.requestId, c.requests[0].payload.requestId);
   c.requests[1].resolve(confirmation("Keep me", 1));
@@ -150,13 +168,13 @@ test("the JSON endpoint automatically retries restored errors with the original 
 test("conflicts retain all local edits and cannot silently overwrite someone else's work", async () => {
   const c = client();
   await c.save("First");
-  await c.save("Second");
+  c.enqueueAnother("Second");
   const error = new Error("Conflict");
   error.result = { code: "DRAFT_CHANGED" };
   c.requests[0].reject(error);
   await tick();
   assert.equal(c.context.queue.length, 2);
-  assert.equal(c.state.displayed, "Second");
+  assert.equal(c.state.displayed, "Original");
   assert.equal(c.context.queue[0].status, "conflict");
   await c.context.retryLocalSaves();
   assert.equal(c.requests.length, 1, "retry requires explicit conflict review");
@@ -172,15 +190,12 @@ test("unavailable local storage leaves the editor open and does not send or lose
   assert.match(c.element("meetingEditStatus").textContent, /Unable to save on this device/);
 });
 
-test("server rerender overlays locally cleared fields and pending edits in order", () => {
+test("a pending local clear does not change the shared dashboard", () => {
   const c = client();
-  vm.runInContext(app.slice(app.indexOf("function applySharedDraftsToRows("), app.indexOf("function captureSheetBaseValues(")), c.context);
-  c.context.clean = value => String(value ?? "").trim();
-  c.context.rowMap = rows => new Map(rows.map(row => [row[0], { row }]));
   c.context.enqueueDraftSave({ action: "saveDraft", meetingDate: "2099-01-01", section: "theme", updates: { Theme: "" } });
-  const rows = [["Date", "2099-01-01"], ["Theme", "Server value"]];
-  c.context.applyLocalSavesToRows(rows);
-  assert.equal(rows[1][1], "");
+  c.context.renderSheetPayload();
+  assert.equal(c.state.displayed, "Original");
+  assert.equal(c.context.queue[0].payload.updates.Theme, "");
 });
 
 test("grouped guest changes are durable together or leave no partial local save", () => {
@@ -201,11 +216,11 @@ test("a lost receipt recovers the committed draft and drains later saves in orde
   const c = client();
   c.context.fetchSharedDrafts = async () => confirmation("First", 1).drafts;
   await c.save("First");
-  await c.save("Second");
+  c.enqueueAnother("Second");
   c.requests[0].reject(new Error("Confirmation timed out"));
   await tick();
   assert.equal(c.requests.length, 2);
-  assert.equal(c.state.displayed, "Second");
+  assert.equal(c.state.displayed, "First");
   assert.equal(c.context.queue.length, 1);
   c.requests[1].resolve(confirmation("Second", 2));
   await tick();
@@ -236,14 +251,13 @@ test("a newer conflicting draft stays blocked even if the sheet matches the loca
   assert.equal(c.context.queue.length, 1);
 });
 
-test("edits already applied to the live sheet recover without dropping other fields", async () => {
+test("edits already applied to a Supabase snapshot recover without querying Google", async () => {
   const c = client();
   c.context.fetchSharedDrafts = async () => ({ revision: 4, meetings: {}, fieldVersions: {} });
-  c.context.fetchPublicSheets = async options => {
-    assert.equal(options.allowPublicFallback, false);
-    return { rolesCsv: "live", agendaCsv: "agenda" };
-  };
-  c.context.parseCsv = () => [["Date", "2099-01-01"], ["Theme", "Applied"]];
+  c.context.fetchPublicSheets = () => assert.fail("Google is not a save dependency");
+  c.context.fetchSupabaseSnapshots = async () => ({ rolesCsv: "snapshot", agendaCsv: "agenda" });
+  c.context.sheetDateValue = () => "2026-12-06";
+  c.context.parseCsv = () => [["Date", "2026-12-06"], ["Theme", "Applied"]];
   c.context.appendMeetingYear = rows => rows;
   c.context.rowMap = rows => new Map(rows.map(row => [row[0], { row }]));
   c.context.captureSheetBaseValues = () => {};
@@ -251,6 +265,43 @@ test("edits already applied to the live sheet recover without dropping other fie
   c.requests[0].reject(new Error("Old receipt expired"));
   await tick();
   assert.equal(c.context.queue.length, 0);
-  assert.equal(c.state.sheetPayload.rolesCsv, "live");
+  assert.equal(c.state.sheetPayload.rolesCsv, "snapshot");
   assert.equal(c.state.sharedDrafts.revision, 4);
+});
+
+test("a temporary failure retries in place with the same request ID and shares the saved value", async () => {
+  const c = client();
+  await c.save("Solace");
+  const initial = c.requests[0].payload;
+  c.requests[0].reject(Object.assign(new Error("confirmation timed out"), { code: "REQUEST_UNCONFIRMED" }));
+  await tick();
+  assert.equal(c.context.queue[0].status, "error");
+  assert.match(c.element("localSaveMessage").textContent, /Not shared yet/);
+  assert.equal(c.state.sharedDrafts.revision, 0);
+  const [timerId, timer] = [...c.timers.entries()][0];
+  assert.equal(timer.delay, 3000);
+  c.timers.delete(timerId);
+  timer.run();
+  assert.equal(c.requests[1].payload.requestId, initial.requestId);
+  c.requests[1].resolve(confirmation("Solace", 1));
+  await tick();
+  assert.equal(c.context.queue.length, 0);
+  assert.equal(c.state.sharedDrafts.meetings["2099-01-01"].theme.Theme, "Solace");
+});
+
+test("reconnection immediately retries a network error but never a shared edit conflict", async () => {
+  const c = client();
+  c.context.window.navigator = { onLine: false };
+  await c.save("Keep this");
+  c.requests[0].reject(new TypeError("Failed to fetch"));
+  await tick();
+  assert.equal(c.timers.size, 0, "do not retry while explicitly offline");
+  c.context.window.navigator.onLine = true;
+  c.context.resumeLocalSavesAfterReconnect();
+  assert.equal(c.requests[1].payload.requestId, c.requests[0].payload.requestId);
+  c.requests[1].reject(Object.assign(new Error("Conflict"), { result: { code: "DRAFT_CHANGED" } }));
+  await tick();
+  c.context.resumeLocalSavesAfterReconnect();
+  assert.equal(c.requests.length, 2);
+  assert.equal(c.context.queue[0].status, "conflict");
 });

@@ -56,7 +56,12 @@ async function apiRequest(payload) {
         : { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ ...payload, requestId }),
       signal: controller.signal,
-    }).then(async response => { if (relay) delivered = await response.json(); }).catch(() => {});
+    }).then(async response => { if (relay) {
+      delivered = await response.json();
+      if (!delivered.ok && (response.status === 429 || response.status >= 500)) {
+        delivered = { ...delivered, retryable: true };
+      }
+    } }).catch(() => {});
     if (relay && payload.action === "saveDraft") {
       let initialWait;
       try {
@@ -71,7 +76,7 @@ async function apiRequest(payload) {
       let result;
       try {
         result = delivered && !delivered.pending ? delivered
-          : await jsonpRequest("status", { requestId }, controller.signal);
+          : await jsonpRequest("status", payload.action === "saveDraft" && relay ? { requestId, receiptOnly: true } : { requestId }, controller.signal);
       } catch (error) {
         if (controller.signal.aborted) break;
         continue;
@@ -81,6 +86,7 @@ async function apiRequest(payload) {
         if (!result.ok) {
           const error = new Error(result.error || "The request was rejected.");
           error.result = result;
+          error.retryable = result.retryable === true;
           throw error;
         }
         return { ...result, requestId };
@@ -105,16 +111,24 @@ async function apiRequest(payload) {
 function jsonpRequest(action, parameters = {}, signal) {
   if (!WRITE_ENDPOINT) return Promise.reject(new Error("The shared draft service is not configured."));
   if (window.YTTM_CONFIG?.syncEndpoint) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, signal ? 10000 : 25000);
     return fetch(window.YTTM_CONFIG.syncEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: window.YTTM_CONFIG.publishableKey, "X-YTTM-Sync-Status": "1" },
       body: JSON.stringify({ action, ...parameters }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(25000),
+      signal: controller.signal,
       cache: "no-store",
     }).then(async response => {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The meeting service is unavailable.");
       return result;
+    }).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
     });
   }
   return new Promise((resolve, reject) => {
@@ -248,10 +262,20 @@ async function fetchSupabaseSnapshots() {
   const roles = snapshots.find(sheet => sheet.sheet_name === "26_Roles");
   const agenda = snapshots.find(sheet => sheet.sheet_name === "26_Agenda");
   if (!roles?.csv || !agenda?.csv || !Number.isFinite(Date.parse(roles.synced_at)) ||
-      roles.synced_at !== agenda.synced_at || parseCsv(roles.csv).length < 10) {
+      !Number.isFinite(Date.parse(agenda.synced_at)) || parseCsv(roles.csv).length < 10) {
     throw new Error("Supabase returned incomplete snapshots.");
   }
-  return { rolesCsv: roles.csv, agendaCsv: agenda.csv, fetchedAt: roles.synced_at, source: SHEET_SOURCE, provider: "Supabase" };
+  const roles27 = snapshots.find(sheet => sheet.sheet_name === "27_Roles");
+  const agenda27 = snapshots.find(sheet => sheet.sheet_name === "27_Agenda");
+  const next = agenda27?.csv ? parseCsv(agenda27.csv) : [];
+  return { rolesCsv: roles.csv, agendaCsv: agenda.csv, fetchedAt: roles.synced_at, source: SHEET_SOURCE,
+    provider: "Supabase", nextYearFromSupabase: Boolean(roles27?.csv),
+    ...(roles27?.csv ? { nextYearRolesCsv: roles27.csv } : {}),
+    ...(next[40]?.[13]?.trim() === "Table Topic Speaker" ? {
+      nextYearTableTopicDate: next[4]?.[6],
+      nextYearTableTopicNames: Array.from({ length: 8 }, (_, index) => next[41 + index]?.[13] || ""),
+    } : {}),
+  };
 }
 
 async function fetchNextYearRoles() {
@@ -309,7 +333,10 @@ function dashboardSheetDifferences(snapshot, live) {
     const current = after.get(label) || "";
     return stored === current ? [] : [{ label, stored, current, ...roleKeys.get(label) }];
   });
-  return compare(roleCells(snapshot.rolesCsv), roleCells(live.rolesCsv));
+  const currentYear = compare(roleCells(snapshot.rolesCsv), roleCells(live.rolesCsv));
+  const nextYear = snapshot.nextYearFromSupabase && snapshot.nextYearRolesCsv && live.nextYearRolesCsv
+    ? compare(roleCells(snapshot.nextYearRolesCsv), roleCells(live.nextYearRolesCsv)) : [];
+  return [...currentYear, ...nextYear];
 }
 
 function isReconciledField(field) {
@@ -335,9 +362,17 @@ async function loadLiveSheet(payload, loadVersion, compareApproved = true) {
     if (compareApproved) {
       sheetDifferences = dashboardSheetDifferences(payload, live).filter(item => isReconciledField(item.field));
     }
-    const nextYearRoles = live.nextYearRolesCsv ? parseCsv(live.nextYearRolesCsv) : payload.nextYearRoles;
-    captureSheetBaseValues(appendMeetingYear(rows, nextYearRoles));
-    state.sheetPayload = { ...live, nextYearRoles, provider: "Google Sheets" };
+    const current = state.sheetPayload;
+    const nextYearRoles = current.nextYearFromSupabase || !live.nextYearRolesCsv
+      ? current.nextYearRoles : parseCsv(live.nextYearRolesCsv);
+    // A verified Google read is for review. It never replaces a published
+    // Supabase snapshot or any pending shared draft.
+    state.sheetPayload = compareApproved
+      ? (current.nextYearFromSupabase ? current : { ...current, nextYearRoles,
+        nextYearRolesCsv: live.nextYearRolesCsv ?? current.nextYearRolesCsv,
+        nextYearTableTopicDate: live.nextYearTableTopicDate, nextYearTableTopicNames: live.nextYearTableTopicNames })
+      : { ...live, nextYearRoles, provider: "Google Sheets" };
+    captureSheetBaseValues(appendMeetingYear(parseCsv(state.sheetPayload.rolesCsv), nextYearRoles));
     renderSheetPayload(state.sheetPayload);
   } catch (error) {
     console.warn("Unable to refresh from Google Sheets.", error);
@@ -717,12 +752,10 @@ function tableTopicNamesForMeeting(meetingDate, source, drafts) {
   const sourceDate = clean(source.date).replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, "$3-$1-$2");
   const approved = drafts.tableTopicSpeakers?.[meetingDate];
   const pending = drafts.meetings?.[meetingDate]?.tableTopics;
-  const local = Object.assign({}, ...localSaves.filter(({ payload }) =>
-    payload.section === "tableTopics" && payload.meetingDate === meetingDate).map(({ payload }) => payload.updates));
   const hasSavedMeeting = Object.keys(drafts.tableTopicSpeakers || {}).some(date => date.slice(0, 4) === meetingDate.slice(0, 4));
   return Array.from({ length: 8 }, (_, index) => {
     const label = `Table Topics Speaker ${index + 1}`;
-    return local[label] ?? pending?.[label] ?? approved?.[label] ?? (!hasSavedMeeting && sourceDate === meetingDate ? source.names?.[index] : "") ?? "";
+    return pending?.[label] ?? approved?.[label] ?? (!hasSavedMeeting && sourceDate === meetingDate ? source.names?.[index] : "") ?? "";
   });
 }
 
@@ -756,20 +789,32 @@ function showTableTopicSpeakers(meetingDate) {
   </fieldset>`);
   status.textContent = "";
   const inputs = [...form.querySelectorAll("[data-speaker-name]")];
+  let operation;
   form.onsubmit = event => {
     event.preventDefault();
     const names = inputs.map(input => input.value.trim());
     const updates = Object.fromEntries(labels.flatMap((label, index) => names[index] === previousNames[index] ? [] : [[label, names[index]]]));
     if (!Object.keys(updates).length) return;
+    if (operation) {
+      if (["error", "conflict"].includes(localSaves[0]?.status)) void retryLocalSaves();
+      return;
+    }
     try {
-      enqueueDraftSave({ action: "saveDraft", meetingDate, section, updates, baseValues, fieldVersions });
+      operation = enqueueDraftSave({ action: "saveDraft", meetingDate, section, updates, baseValues, fieldVersions });
     } catch (error) {
       status.textContent = error.message;
       return;
     }
-    dashboardLoadVersion += 1;
-    document.getElementById("agendaDetailsDialog").close();
-    renderSheetPayload(state.sheetPayload);
+    operation.onStatus = current => {
+      const failed = ["error", "conflict"].includes(current.status);
+      status.textContent = failed ? `Not shared yet. Your input is kept. ${current.error}` : "Saving to the shared server…";
+      form.querySelector("button[type=submit]").textContent = failed ? "Retry sync" : "Saving…";
+      form.querySelector("button[type=submit]").disabled = !failed;
+    };
+    operation.onConfirmed = () => {
+      if (form.isConnected) document.getElementById("agendaDetailsDialog").close();
+    };
+    operation.onStatus(operation);
     void flushLocalSaves();
   };
 }
@@ -1069,13 +1114,51 @@ function openMeetingEditor(section, field = "", speechSlot = null, originItem = 
     }).join("");
   }
   document.getElementById("meetingEditFields").innerHTML = content;
-  setText("meetingEditStatus", WRITE_ENDPOINT ? "Changes appear immediately and sync to the shared draft in the background." : "Shared draft saving is not configured.");
+  setText("meetingEditStatus", WRITE_ENDPOINT ? "This window closes once the shared server confirms the save." : "Shared draft saving is not configured.");
+  document.getElementById("meetingEditStatus").className = "meeting-edit-status";
+  setMeetingEditorControls(false);
+  setText("saveMeetingEdit", "Save changes");
   document.getElementById("saveMeetingEdit").disabled = true;
   document.getElementById("meetingEditDialog").showModal();
   updateMeetingEditorState();
 }
 
+function setMeetingEditorControls(waiting, canLeave = true) {
+  document.getElementById("meetingEditFields").inert = waiting;
+  document.getElementById("closeMeetingEditDialog").disabled = !canLeave;
+  document.getElementById("cancelMeetingEdit").disabled = !canLeave;
+}
+
+function watchMeetingEditorSave(operation) {
+  state.waitingMeetingSave = operation;
+  operation.onStatus = current => {
+    if (state.waitingMeetingSave !== operation || !document.getElementById("meetingEditDialog").open) return;
+    const error = ["error", "conflict"].includes(current.status);
+    const status = document.getElementById("meetingEditStatus");
+    status.className = "meeting-edit-status " + (error ? "error" : "warning");
+    status.textContent = error
+      ? `Not shared yet. Your input is kept. ${current.error}`
+      : "Saving to the shared server. Please keep this window open.";
+    const button = document.getElementById("saveMeetingEdit");
+    button.disabled = !error;
+    button.textContent = error ? (current.status === "conflict" ? "Review and retry" : "Retry sync") : "Saving…";
+    setMeetingEditorControls(true, error);
+  };
+  operation.onConfirmed = () => {
+    if (state.waitingMeetingSave !== operation) return;
+    const speechItem = state.editOriginSpeechItem;
+    if (speechItem) {
+      const value = Object.values(operation.payload.updates)[0] || "Pending";
+      speechItem.querySelector("strong").textContent = value;
+      speechItem.classList.toggle("pending", value === "Pending");
+    }
+    closeMeetingEditor();
+  };
+  operation.onStatus(operation);
+}
+
 function updateMeetingEditorState() {
+  if (state.waitingMeetingSave) return;
   const inputs = [...document.querySelectorAll("#meetingEditFields [data-edit-field]:not(:disabled)")];
   const changed = inputs.some(input => (isAssignmentField(input.dataset.editField) ? assignmentInputValue(input) : input.value.trim()) !== input.dataset.initialValue);
   document.getElementById("saveMeetingEdit").disabled = !WRITE_ENDPOINT || !changed;
@@ -1084,6 +1167,10 @@ function updateMeetingEditorState() {
 async function saveMeetingEditor(event) {
   event.preventDefault();
   if (!document.getElementById("meetingEditDialog").open || !state.editMeeting || !canEditActiveMeeting()) return;
+  if (state.waitingMeetingSave) {
+    if (["error", "conflict"].includes(localSaves[0]?.status)) await retryLocalSaves();
+    return;
+  }
   const status = document.getElementById("meetingEditStatus");
   if (!WRITE_ENDPOINT) {
     status.className = "meeting-edit-status error";
@@ -1102,7 +1189,7 @@ async function saveMeetingEditor(event) {
   ]));
   const fieldVersions = Object.fromEntries(Object.keys(updates).map(label => [label, Number(state.editFieldVersions?.[`${meetingDate}|${apiSection}|${label}`] || 0)]));
   try {
-    enqueueDraftSave({
+    const operation = enqueueDraftSave({
       action: "saveDraft",
       meetingDate,
       section: apiSection,
@@ -1111,14 +1198,8 @@ async function saveMeetingEditor(event) {
       fieldVersions,
     });
     dashboardLoadVersion += 1;
-    if (state.editOriginSpeechItem) {
-      const editedField = Object.keys(updates)[0];
-      const value = updates[editedField] || "Pending";
-      state.editOriginSpeechItem.querySelector("strong").textContent = value;
-      state.editOriginSpeechItem.classList.toggle("pending", value === "Pending");
-    }
-    closeMeetingEditor();
-    renderSheetPayload(state.sheetPayload);
+    watchMeetingEditorSave(operation);
+    renderDraftSyncState();
     void flushLocalSaves();
   } catch (error) {
     status.className = "meeting-edit-status error";
@@ -1820,7 +1901,6 @@ function render(model, meta) {
 function renderSheetPayload(payload) {
   const rolesRows = appendMeetingYear(parseCsv(payload.rolesCsv), payload.nextYearRoles);
   applySharedDraftsToRows(rolesRows, state.sharedDrafts);
-  applyLocalSavesToRows(rolesRows);
   confirmDueAssignmentRows(rolesRows);
   state.model = buildModel(rolesRows, parseCsv(payload.agendaCsv));
   const agendaSources = Object.fromEntries(["2026", "2027"].map(year => [year, tableTopicAgendaSource(payload, year)]));
@@ -1851,6 +1931,16 @@ function applyConfirmedDraft(result, meetingDate, section, updates) {
     drafts.fieldVersions = { ...drafts.fieldVersions, ...result.fieldVersions };
   }
   renderSheetPayload(state.sheetPayload);
+  if (state.sheetPayload.provider === "Supabase" && WRITE_ENDPOINT) {
+    clearTimeout(state.backupComparisonTimer);
+    const snapshot = state.sheetPayload;
+    const version = dashboardLoadVersion;
+    state.backupComparisonTimer = setTimeout(() => {
+      if (version === dashboardLoadVersion && state.sheetPayload === snapshot) {
+        void loadLiveSheet(snapshot, version);
+      }
+    }, 2000);
+  }
 }
 
 async function loadDashboard(force = false, waitForLive = false) {
@@ -1878,10 +1968,6 @@ async function loadDashboard(force = false, waitForLive = false) {
     console.warn("Shared drafts are temporarily unavailable.", error);
     return null;
   });
-  const nextYearRoles = fetchNextYearRoles().catch(error => {
-    console.warn("Unable to load 2027 meetings.", error);
-    return null;
-  });
   try {
     const isGitHubPages = location.hostname.endsWith(".github.io");
     let payload;
@@ -1905,7 +1991,7 @@ async function loadDashboard(force = false, waitForLive = false) {
     }
     const rolesRows = parseCsv(payload.rolesCsv);
     if (rolesRows.length < 10) throw new Error("26_Roles is empty.");
-    payload = { ...payload, nextYearRoles: payload.nextYearRolesCsv ? parseCsv(payload.nextYearRolesCsv) : await nextYearRoles };
+    payload = { ...payload, nextYearRoles: payload.nextYearRolesCsv ? parseCsv(payload.nextYearRolesCsv) : state.sheetPayload?.nextYearRoles };
     if (loadVersion !== dashboardLoadVersion) return;
     captureSheetBaseValues(appendMeetingYear(rolesRows, payload.nextYearRoles));
     state.sheetPayload = payload;
@@ -1918,6 +2004,15 @@ async function loadDashboard(force = false, waitForLive = false) {
       : `Loaded the meeting schedule from ${provider}.`;
     const live = provider === "Supabase" || (!payload.nextYearRolesCsv && WRITE_ENDPOINT)
       ? loadLiveSheet(payload, loadVersion, provider === "Supabase") : null;
+    if (!payload.nextYearRolesCsv) void fetchNextYearRoles().catch(error => {
+      console.warn("Unable to load 2027 meetings.", error);
+      return null;
+    }).then(rows => {
+      if (!rows || loadVersion !== dashboardLoadVersion || state.sheetPayload.nextYearRoles) return;
+      state.sheetPayload = { ...state.sheetPayload, nextYearRoles: rows };
+      captureSheetBaseValues(appendMeetingYear(parseCsv(state.sheetPayload.rolesCsv), rows));
+      renderSheetPayload(state.sheetPayload);
+    });
     const applyDrafts = sharedDrafts.then(drafts => {
       if (loadVersion !== dashboardLoadVersion || !drafts) return;
       if (Number(drafts.revision || 0) >= Number(state.sharedDrafts.revision || 0)) {
@@ -2067,15 +2162,18 @@ async function pollSharedDrafts() {
     if (Number(latest.revision || 0) === Number(state.sharedDrafts.revision || 0)) return;
     const editDialog = document.getElementById("meetingEditDialog");
     if (editDialog.open) {
+      if (state.waitingMeetingSave) return;
       const status = document.getElementById("meetingEditStatus");
       status.className = "meeting-edit-status warning";
       status.textContent = "Another person changed the shared schedule. Save will verify this field before accepting your entry.";
       return;
     }
+    if (state.sheetPayload && Number(latest.revision || 0) > Number(state.sharedDrafts.revision || 0)) {
+      state.sharedDrafts = latest;
+      renderSheetPayload(state.sheetPayload);
+    }
+    // Reconcile approved snapshots and the Google backup separately.
     await loadDashboard(true);
-    const banner = document.getElementById("statusBanner");
-    banner.className = "status-banner ready";
-    banner.textContent = "Another person's shared change was loaded automatically.";
   } catch (error) {
     console.warn("Unable to check for shared changes.", error);
   } finally {
@@ -2083,7 +2181,17 @@ async function pollSharedDrafts() {
   }
 }
 setInterval(pollSharedDrafts, 10000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSharedDrafts(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  void pollSharedDrafts();
+  // Mobile browsers suspend background timers when the chat app regains focus.
+  // Resume unsent work, but never bypass explicit conflict review.
+  if (localSaveRetryTimer === null) void flushLocalSaves();
+});
+window.addEventListener("online", () => {
+  resumeLocalSavesAfterReconnect();
+  void pollSharedDrafts();
+});
 const adminApplyDialog = document.getElementById("adminApplyDialog");
 const changePinDialog = document.getElementById("changePinDialog");
 function updateCurrentPinLabel() {
@@ -2166,11 +2274,24 @@ document.querySelector("[data-special-event-tab]")?.addEventListener("click", ()
   if (canEditActiveMeeting()) openMeetingEditor("special");
 });
 function closeMeetingEditor() {
+  state.waitingMeetingSave = null;
+  setMeetingEditorControls(false);
   meetingEditDialog.close();
   state.editOriginSpeechItem = null;
 }
-document.getElementById("closeMeetingEditDialog").addEventListener("click", closeMeetingEditor);
-document.getElementById("cancelMeetingEdit").addEventListener("click", closeMeetingEditor);
+function requestCloseMeetingEditor() {
+  if (state.waitingMeetingSave) {
+    if (!["error", "conflict"].includes(localSaves[0]?.status)) return;
+    if (!window.confirm("This edit is not shared yet. Close this window and keep the pending edit on this device?")) return;
+  }
+  closeMeetingEditor();
+}
+meetingEditDialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  requestCloseMeetingEditor();
+});
+document.getElementById("closeMeetingEditDialog").addEventListener("click", requestCloseMeetingEditor);
+document.getElementById("cancelMeetingEdit").addEventListener("click", requestCloseMeetingEditor);
 document.getElementById("retryLocalSaves").addEventListener("click", retryLocalSaves);
 document.getElementById("discardLocalSaves").addEventListener("click", discardLocalSaves);
 document.getElementById("meetingEditForm").addEventListener("submit", saveMeetingEditor);

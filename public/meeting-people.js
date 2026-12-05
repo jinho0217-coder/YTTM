@@ -61,7 +61,7 @@ function savePeopleUpdateGroups(groups, expectedVersions = localFieldVersions())
     fieldVersions: Object.fromEntries(Object.keys(updates).map(label => [label, Number(expectedVersions[`${meetingDate}|${section}|${label}`] || 0)])),
   })));
   dashboardLoadVersion += 1;
-  renderSheetPayload(state.sheetPayload);
+  renderDraftSyncState();
   void flushLocalSaves();
 }
 

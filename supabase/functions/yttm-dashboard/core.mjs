@@ -74,12 +74,16 @@ export function createHandler({ db, saveDraft, upstream, publishableKey, fetchIm
       if (data.action === "saveDraft" && saveDraft) {
         const saved = await saveDraft(data);
         if (saved) return operationReply(saved);
+        const alreadySaved = await receipt(data.requestId);
+        if (alreadySaved) return operationReply(alreadySaved);
+        return reply({ ok: false, code: "PRIMARY_MEETING_UNAVAILABLE", error: "The meeting is not available for shared editing. Your input is kept on this device." });
       }
       if (data.action === "status" || data.action === "saveDraft") {
         const saved = await receipt(data.requestId);
         if (saved) return operationReply(saved);
       }
       if (data.action === "status") {
+        if (data.receiptOnly === true) return reply({ ok: false, pending: true });
         // Give a new operation time to commit before consulting Google's
         // short-lived cache (needed for rejections and PIN-change receipts).
         const started = Number(data.requestId.split("_")[0]);

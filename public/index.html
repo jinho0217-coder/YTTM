@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Yeongtong Toastmasters 2026 role and speech dashboard" />
     <title>YTTM Role Dashboard</title>
-    <link rel="stylesheet" href="./styles.css?v=20261128-topic-speakers" />
+    <link rel="stylesheet" href="./styles.css?v=20261205-supabase-first" />
   </head>
   <body>
     <div class="page-shell">
@@ -195,7 +195,7 @@
           <div><p id="meetingEditEyebrow">EDIT MEETING</p><h2 id="meetingEditTitle">Edit meeting</h2></div>
           <button type="button" id="closeMeetingEditDialog" class="dialog-close" aria-label="Close meeting editor">&times;</button>
         </div>
-        <p class="meeting-edit-help">Changes appear immediately on this device and sync to the shared draft in the background. Google Sheets is updated after administrator approval.</p>
+        <p class="meeting-edit-help">This editor closes only after the shared server confirms your save. Google Sheets is updated separately after administrator approval.</p>
         <div id="meetingEditFields" class="meeting-edit-fields"></div>
         <p id="meetingEditStatus" class="meeting-edit-status" role="status"></p>
         <div class="meeting-edit-actions">
@@ -376,11 +376,11 @@
     <div id="tooltip" class="tooltip" role="tooltip" aria-hidden="true"></div>
     <link rel="stylesheet" href="./members.css?v=1">
     <script src="./config.js?v=20261129-durable-sync"></script>
-    <script src="./draft-sync.js?v=20261129-durable-sync" defer></script>
+    <script src="./draft-sync.js?v=20261205-supabase-first" defer></script>
     <script src="./dialog-motion.js?v=20261027-11" defer></script>
     <script src="./meeting-people.js?v=20261128-topic-attendance" defer></script>
     <script src="./role-suggestions.js?v=20261027-2" defer></script>
-    <script src="./app.js?v=20261203-library-reminder" defer></script>
+    <script src="./app.js?v=20261205-supabase-first" defer></script>
     <script src="./members.js?v=20261129-member-suggestions" defer></script>
   </body>
 </html>

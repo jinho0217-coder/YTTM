@@ -99,3 +99,35 @@ test("unsupported actions, invalid IDs and missing API keys never reach Google o
   const preflight = await s.handler(new Request("https://example.test/relay", { method: "OPTIONS" }));
   assert.match(preflight.headers.get("access-control-allow-headers"), /apikey/);
 });
+
+test("a 2027 save is acknowledged by Supabase without consulting a hanging Google backup", async () => {
+  const { createHandler } = await core;
+  const drafts = { revision: 20, meetings: { "2027-01-03": { theme: { Theme: "New" } } } };
+  const handler = createHandler({
+    publishableKey: "test-key",
+    saveDraft: async data => {
+      assert.equal(data.meetingDate, "2027-01-03");
+      return { ok: true, draft: true, drafts };
+    },
+    db: async () => [],
+    fetchImpl: () => assert.fail("Google backup cannot hold the save open"),
+  });
+  const request = new Request("https://example.test", { method: "POST", headers: { apikey:"test-key" },
+    body: JSON.stringify({ action:"saveDraft", requestId:"test_save_123", meetingDate:"2027-01-03" }) });
+  const response = await handler(request);
+  assert.deepEqual((await response.json()).drafts, drafts);
+});
+
+test("an unavailable Supabase meeting and receipt-only polling never send Google writes", async () => {
+  const { createHandler } = await core;
+  const handler = createHandler({
+    publishableKey: "test-key",
+    saveDraft: async () => null,
+    db: async () => [],
+    fetchImpl: () => assert.fail("no Google fallback for a user draft"),
+  });
+  const send = async data => (await handler(new Request("https://example.test", { method:"POST", headers:{ apikey:"test-key" },
+    body:JSON.stringify({ requestId:"old_recovery_5", ...data }) }))).json();
+  assert.equal((await send({ action:"saveDraft" })).code, "PRIMARY_MEETING_UNAVAILABLE");
+  assert.deepEqual(await send({ action:"status", receiptOnly:true }), { ok:false, pending:true });
+});

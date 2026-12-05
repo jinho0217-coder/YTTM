@@ -1,7 +1,39 @@
-// Keep unconfirmed edits separate from the server snapshot. Later local edits
-// always win on screen until the queue is confirmed or explicitly discarded.
+// Keep unconfirmed edits in the form and durable device queue, never in the
+// shared schedule. Only a confirmed Supabase draft is shown on the dashboard.
 const LOCAL_SAVE_KEY = `yttm-pending-saves-v1:${window.YTTM_CONFIG?.writeEndpoint || ""}`;
 let draftSyncBusy = false;
+let localSaveRetryTimer = null;
+const LOCAL_SAVE_RETRY_DELAYS = [3000, 10000, 25000];
+
+function retryableDraftFailure(error) {
+  return error.code === "REQUEST_UNCONFIRMED" || error.retryable === true ||
+    error.name === "TypeError" || error.message === "Shared draft changed. Retry sync.";
+}
+
+function scheduleLocalSaveRetry(operation) {
+  if (localSaveRetryTimer !== null || !operation.retryable || operation.status !== "error") return;
+  const count = Number(operation.retryCount || 0);
+  if (count >= LOCAL_SAVE_RETRY_DELAYS.length || window.navigator?.onLine === false) return;
+  localSaveRetryTimer = setTimeout(() => {
+    localSaveRetryTimer = null;
+    if (operation !== localSaves[0] || operation.status !== "error" || window.navigator?.onLine === false) return;
+    operation.retryCount = count + 1;
+    operation.status = "queued";
+    void flushLocalSaves();
+  }, LOCAL_SAVE_RETRY_DELAYS[count]);
+}
+
+function resumeLocalSavesAfterReconnect() {
+  if (draftSyncBusy || !localSaves.length) return;
+  const operation = localSaves[0];
+  if (operation.status === "error" && operation.retryable) {
+    if (localSaveRetryTimer !== null) clearTimeout(localSaveRetryTimer);
+    localSaveRetryTimer = null;
+    operation.status = "queued";
+    operation.retryCount = 0;
+  }
+  void flushLocalSaves();
+}
 const localSaves = restoreLocalSaves();
 
 function restoreLocalSaves() {
@@ -39,7 +71,7 @@ function localFieldVersions() {
 }
 
 function enqueueDraftSave(payload) {
-  enqueueDraftSaves([payload]);
+  return enqueueDraftSaves([payload])[0];
 }
 function enqueueDraftSaves(payloads) {
   const count = localSaves.length;
@@ -50,25 +82,20 @@ function enqueueDraftSaves(payloads) {
     localSaves.splice(count);
     throw new Error("Unable to keep this edit on your device. Free browser storage and try again.");
   }
-}
-
-function applyLocalSavesToRows(rows) {
-  localSaves.forEach(({ payload }) => {
-    applySharedDraftsToRows(rows, { meetings: {
-      [payload.meetingDate]: { [payload.section]: payload.updates },
-    } });
-  });
+  return localSaves.slice(count);
 }
 
 function renderLocalSaveState() {
+  const failedHead = ["conflict", "error"].includes(localSaves[0]?.status) ? localSaves[0] : null;
+  localSaves.forEach(operation => operation.onStatus?.(failedHead || operation));
   const panel = document.getElementById("localSavePanel");
   panel.hidden = !localSaves.length;
   if (!localSaves.length) return;
-  const failed = localSaves.find(item => item.status === "error" || item.status === "conflict");
+  const failed = failedHead;
   const message = document.getElementById("localSaveMessage");
   message.textContent = failed
-    ? `Your edits are kept on this device. ${failed.error}`
-    : `Updated on this device · Syncing ${localSaves.length} save${localSaves.length === 1 ? "" : "s"} in the background…`;
+    ? `Not shared yet · On this device only. ${failed.error}`
+    : `Not shared yet · Syncing ${localSaves.length} save${localSaves.length === 1 ? "" : "s"} in the background…`;
   panel.classList.toggle("has-error", Boolean(failed));
   document.getElementById("localSaveActions").hidden = !failed;
   document.getElementById("retryLocalSaves").textContent = failed?.status === "conflict" ? "Review and send my changes" : "Retry sync";
@@ -79,6 +106,7 @@ function renderLocalSaveState() {
   badge.className = "draft-sync-badge pending";
   badge.textContent = failed ? "Saved on device · Sync needs attention" : `Syncing · ${localSaves.length}`;
   const applyButton = document.getElementById("applySheetsButton");
+  applyButton.classList.toggle("pending", true);
   applyButton.disabled = true;
   applyButton.textContent = "Waiting for sync";
 }
@@ -106,9 +134,11 @@ async function flushLocalSaves() {
         try { persistLocalSaves(); } catch (error) { localSaves.unshift(operation); throw error; }
         dashboardLoadVersion += 1;
         applyConfirmedDraft(result, operation.payload.meetingDate, operation.payload.section, operation.payload.updates);
+        operation.onConfirmed?.();
       } catch (error) {
         const conflict = ["SHEET_CHANGED", "DRAFT_CHANGED"].includes(error.result?.code);
         operation.status = conflict ? "conflict" : "error";
+        operation.retryable = !conflict && retryableDraftFailure(error);
         operation.error = conflict
           ? "Someone changed these fields first. Review before sending your local edits again."
           : `Sync is not confirmed: ${error.message}`;
@@ -119,6 +149,7 @@ async function flushLocalSaves() {
         }
         try { persistLocalSaves(); } catch (_) {}
         if (conflict) await loadDashboard(true);
+        else scheduleLocalSaveRetry(operation);
         break;
       }
     }
@@ -141,19 +172,22 @@ async function recoverDraftSave(payload) {
   // A differing shared draft must still be reviewed rather than discarded.
   if (payload.section === "tableTopics" || updates.some(([label, value]) =>
       Object.hasOwn(shared, label) && shared[label] !== value)) return null;
-  const live = await fetchPublicSheets({ allowPublicFallback: false });
-  const rows = appendMeetingYear(parseCsv(live.rolesCsv), state.sheetPayload.nextYearRoles);
+  const snapshot = await fetchSupabaseSnapshots();
+  const nextYearRoles = snapshot.nextYearRolesCsv ? parseCsv(snapshot.nextYearRolesCsv) : null;
+  const rows = appendMeetingYear(parseCsv(snapshot.rolesCsv), nextYearRoles);
   const column = rows[0]?.indexOf(payload.meetingDate);
   const fields = rowMap(rows);
   if (!(column > 0) || !updates.every(([label, value]) =>
       String(fields.get(label)?.row[column] ?? "").trim() === value)) return null;
   captureSheetBaseValues(rows);
-  state.sheetPayload = { ...state.sheetPayload, ...live };
+  state.sheetPayload = { ...state.sheetPayload, ...snapshot, nextYearRoles: nextYearRoles ?? state.sheetPayload.nextYearRoles };
   return { ok: true, drafts };
 }
 
 async function retryLocalSaves() {
   if (draftSyncBusy || !localSaves.length) return;
+  if (localSaveRetryTimer !== null) clearTimeout(localSaveRetryTimer);
+  localSaveRetryTimer = null;
   const conflict = localSaves[0].status === "conflict";
   if (conflict) {
     if (!window.confirm("Another person changed these fields. Send your local edits again using the latest version? This can replace their current values. Your pending edits are listed below.")) return;
@@ -176,7 +210,12 @@ async function retryLocalSaves() {
       payload.requestId = newSaveRequestId();
     });
   }
-  localSaves.forEach(item => { item.status = "queued"; delete item.error; });
+  localSaves.forEach(item => {
+    item.status = "queued";
+    delete item.error;
+    delete item.retryCount;
+    delete item.retryable;
+  });
   try { persistLocalSaves(); } catch (error) {
     localSaves[0].status = "error";
     localSaves[0].error = error.message;
@@ -191,6 +230,8 @@ function discardLocalSaves() {
   if (draftSyncBusy || !localSaves.length) return;
   if (!window.confirm("Discard all edits that have not been confirmed by the shared service?")) return;
   try { localStorage.removeItem(LOCAL_SAVE_KEY); } catch (_) { return; }
+  if (localSaveRetryTimer !== null) clearTimeout(localSaveRetryTimer);
+  localSaveRetryTimer = null;
   localSaves.length = 0;
   renderSheetPayload(state.sheetPayload);
   void loadDashboard(true);

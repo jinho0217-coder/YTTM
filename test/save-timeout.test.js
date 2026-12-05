@@ -125,3 +125,15 @@ test("the JSON transport confirms a durable receipt without creating any Google 
   assert.equal(calls[1].data.requestId, "saved_request_123");
   assert.equal(s.timers.size, 0);
 });
+
+test("JSON receipts still work on older in-app browsers without AbortSignal helpers", async () => {
+  const c = service(async (_url, options) => ({
+    ok: true, json: async () => JSON.parse(options.body).action === "status"
+      ? { ok: true, draft: true, drafts: { revision: 25 } } : { ok: false, pending: true },
+  }));
+  c.context.AbortSignal = {};
+  c.context.window.YTTM_CONFIG = { syncEndpoint: "https://example.test/relay", publishableKey: "public-key" };
+  const result = await c.context.apiRequest({ action: "saveDraft" });
+  assert.equal(result.drafts.revision, 25);
+  assert.equal(c.timers.size, 0);
+});

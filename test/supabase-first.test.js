@@ -30,6 +30,7 @@ test("Supabase renders while the shared drafts and Google Sheet comparison are s
     libraryRequest = async () => null;
     fetchSupabaseSnapshots = async () => snapshot;
     fetchSharedDrafts = () => new Promise(() => {});
+    fetchNextYearRoles = () => new Promise(() => {});
     activeMeeting = () => null;
     renderLibraryBooking = () => {};
     renderSheetPayload = payload => { state.model = {}; recordRender(payload); };
@@ -131,10 +132,11 @@ test("Table Topics speakers add only attendees not already counted through a rol
   assert.equal(context.meetingAttendees(model, { col: 2 }).length, 0);
 });
 
-test("Table Topics save closes the editor and updates the model while shared sync is pending", () => {
+test("Table Topics editor stays open and leaves the model unchanged until confirmation", () => {
   const events = [];
   const inputs = Array.from({ length: 8 }, () => ({ value: "" }));
   const form = {
+    isConnected: true,
     querySelector: () => ({ insertAdjacentHTML() {} }),
     querySelectorAll: () => inputs,
   };
@@ -148,14 +150,17 @@ test("Table Topics save closes the editor and updates the model while shared syn
     state.sheetPayload = { nextYearTableTopicNames: Array(8).fill("") };
     canEditActiveMeeting = () => true;
     localFieldVersions = () => ({});
-    enqueueDraftSave = payload => localSaves.push({ payload });
+    enqueueDraftSave = payload => { const job = { payload, status:"queued" }; localSaves.push(job); return job; };
     renderSheetPayload = () => events.push(tableTopicNamesForMeeting("2027-01-03", {}, state.sharedDrafts)[0]);
     flushLocalSaves = () => { events.push("syncing"); return new Promise(() => {}); };
   `, context);
   context.showTableTopicSpeakers("2027-01-03");
   inputs[0].value = "New speaker";
   form.onsubmit({ preventDefault() {} });
-  assert.deepEqual(events, ["closed", "New speaker", "syncing"]);
+  assert.deepEqual(events, ["syncing"]);
+  assert.equal(vm.runInContext('tableTopicNamesForMeeting("2027-01-03", {}, state.sharedDrafts)[0]', context), "");
+  vm.runInContext('localSaves[0].onConfirmed()', context);
+  assert.deepEqual(events, ["syncing", "closed"]);
 });
 
 test("an approved batch routes identical column numbers to their own year's roles tab", () => {
@@ -248,11 +253,12 @@ test("failed verified Sheet reads do not use the public CSV for approval or repl
   assert.equal(publicReads, 2);
 });
 
-test("live Sheet values replace the initial display and unapproved editable values enter the approval list", async () => {
+test("Google differences enter the approval list without replacing the Supabase display", async () => {
   const roles = ["Date,2026-11-29", "Chairperson,", ...Array.from({ length: 9 }, (_, i) => `Role ${i},`)].join("\n");
   const live = { rolesCsv: roles.replace("Chairperson,", "Chairperson,William"), agendaCsv: "" };
-  const context = dashboard({ live });
+  const context = dashboard({ live, payload: { rolesCsv: roles, provider:"Supabase" } });
   vm.runInContext(`
+    state.sheetPayload = payload;
     fetchPublicSheets = async () => live;
     renderSheetPayload = () => {};
   `, context);
@@ -261,7 +267,8 @@ test("live Sheet values replace the initial display and unapproved editable valu
   assert.equal(entries.length, 1);
   assert.equal(entries[0].label, "Chairperson");
   assert.equal(entries[0].value, "William");
-  assert.equal(vm.runInContext("state.sheetPayload.provider", context), "Google Sheets");
+  assert.equal(vm.runInContext("state.sheetPayload.provider", context), "Supabase");
+  assert.equal(vm.runInContext("state.sheetPayload.rolesCsv", context), roles);
 });
 
 test("reconciliation accepts either current source and rejects a stale comparison", () => {
@@ -294,4 +301,26 @@ test("reconciliation accepts either current source and rejects a stale compariso
   assert.equal(context.reconcileSheetDifferences({ choices: [{ ...choice, source: "sheet" }] }).ok, true);
   assert.equal(committed.value, "William");
   assert.throws(() => context.reconcileSheetDifferences({ choices: [{ ...choice, current: "Other", source: "sheet" }] }), /changed after comparison/);
+});
+
+test("the Supabase 2027 schedule renders without reading Google and is not replaced by its backup", async () => {
+  const roles26 = ["Date,2026-12-06", "#,#619", "Chairperson,Shirly", ...Array.from({length:8},(_,i)=>"Role "+i+",")].join("\n");
+  const roles27 = ["Date,2027-01-03", "#,#623", "Chairperson,William", ...Array.from({length:8},(_,i)=>"Role "+i+",")].join("\n");
+  const payload = { provider:"Supabase", rolesCsv:roles26, agendaCsv:"Session,Time", nextYearFromSupabase:true,nextYearRolesCsv:roles27 };
+  const live = { ...payload, nextYearRolesCsv:roles27.replace("William","Changed only in Google") };
+  const context = dashboard({ payload, live });
+  vm.runInContext(`
+    libraryRequest = async () => null;
+    fetchSupabaseSnapshots = async () => payload;
+    fetchSharedDrafts = async () => ({ meetings:{}, revision:1 });
+    fetchNextYearRoles = () => { throw new Error("must not use public Sheets CSV"); };
+    activeMeeting = () => null;
+    renderLibraryBooking = () => {};
+    renderSheetPayload = () => { state.model = {}; };
+    fetchPublicSheets = async () => live;
+    flushLocalSaves = () => {};
+  `, context);
+  assert.equal(await context.loadDashboard(false,true),true);
+  assert.equal(vm.runInContext("state.sheetPayload.nextYearRoles[2][1]",context),"William");
+  assert.ok(context.pendingApprovalEntries().some(e=>e.meetingDate==="2027-01-03" && e.value==="Changed only in Google"));
 });
