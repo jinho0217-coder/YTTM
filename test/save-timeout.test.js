@@ -32,7 +32,7 @@ test("an unresponsive POST is aborted, rejects, and releases its deadline timer"
   }));
   const pending = s.context.apiRequest({ action: "saveDraft", requestId: "same_request_123" });
   s.expire();
-  await assert.rejects(pending, /timed out.*kept on this device/);
+  await assert.rejects(pending, /timed out.*tab is open/);
   assert.equal(s.timers.size, 0);
 });
 

@@ -97,7 +97,7 @@ async function apiRequest(payload) {
     if (controller.signal.aborted) {
       const uncertain = new Error(approval
         ? "Approval confirmation is delayed; it may already have completed. Retry to check the same request safely."
-        : "The save confirmation timed out. Your edits are still kept on this device.");
+        : "The save confirmation timed out. Retry while this tab is open.");
       uncertain.code = "REQUEST_UNCONFIRMED";
       throw uncertain;
     }
@@ -1203,7 +1203,7 @@ async function saveMeetingEditor(event) {
     void flushLocalSaves();
   } catch (error) {
     status.className = "meeting-edit-status error";
-    status.textContent = `Unable to save on this device: ${error.message}`;
+    status.textContent = `Unable to send the edit: ${error.message}`;
   }
 }
 
@@ -2192,6 +2192,11 @@ window.addEventListener("online", () => {
   resumeLocalSavesAfterReconnect();
   void pollSharedDrafts();
 });
+window.addEventListener("beforeunload", event => {
+  if (!localSaves.length) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 const adminApplyDialog = document.getElementById("adminApplyDialog");
 const changePinDialog = document.getElementById("changePinDialog");
 function updateCurrentPinLabel() {
@@ -2282,7 +2287,7 @@ function closeMeetingEditor() {
 function requestCloseMeetingEditor() {
   if (state.waitingMeetingSave) {
     if (!["error", "conflict"].includes(localSaves[0]?.status)) return;
-    if (!window.confirm("This edit is not shared yet. Close this window and keep the pending edit on this device?")) return;
+    if (!window.confirm("This edit is not shared yet. Close the editor? You can retry only while this tab stays open.")) return;
   }
   closeMeetingEditor();
 }

@@ -92,7 +92,7 @@ test("the editor stays open until Supabase confirms the shared draft", async () 
   assert.equal(c.context.queue.length, 1);
   assert.equal(c.element("applySheetsButton").disabled, true);
   assert.match(c.element("localSaveMessage").textContent, /Not shared yet.*background/);
-  assert.ok([...c.storage.values()][0].includes("Instant"), "edit is durable before returning");
+  assert.equal(c.storage.size, 0, "pending edits must never enter browser storage");
   c.requests[0].resolve(confirmation("Instant", 1));
   await tick();
   assert.equal(c.element("meetingEditDialog").open, false);
@@ -117,20 +117,16 @@ test("rapid re-edits publish only confirmed values and reach the server in order
   assert.equal(c.element("localSavePanel").hidden, true);
 });
 
-test("refresh restores the queue and reuses the same request ID", async () => {
+test("a new page never restores or transmits unconfirmed inputs from a previous tab", async () => {
   const c = client();
-  await c.save("Recover me");
-  const restored = client(c.storage);
-  assert.equal(restored.context.queue.length, 1);
-  assert.equal(restored.context.queue[0].status, "queued");
-  assert.equal(restored.context.queue[0].payload.requestId, c.requests[0].payload.requestId);
-  restored.state.sharedDrafts.fieldVersions[key] = 1;
-  assert.equal(restored.context.localFieldVersions()[key], 1, "already committed restored jobs are not counted twice");
-  void restored.context.flushLocalSaves();
-  assert.equal(restored.requests[0].payload.requestId, c.requests[0].payload.requestId);
-  restored.requests[0].resolve(confirmation("Recover me", 1));
-  await tick();
-  assert.equal(restored.context.queue.length, 0);
+  await c.save("Unconfirmed");
+  assert.equal(c.context.queue.length, 1);
+  const legacy = new Map([["yttm-pending-saves-v1:test-service", JSON.stringify([{ payload: c.requests[0].payload }])]]);
+  const refreshed = client(legacy);
+  assert.equal(refreshed.context.queue.length, 0);
+  void refreshed.context.flushLocalSaves();
+  assert.equal(refreshed.requests.length, 0);
+  assert.equal(legacy.size, 1, "do not delete legacy user data automatically");
 });
 
 test("network failure keeps the local edit, shows an error, and supports retry", async () => {
@@ -151,20 +147,6 @@ test("network failure keeps the local edit, shows an error, and supports retry",
   assert.equal(c.context.queue.length, 0);
 });
 
-test("the JSON endpoint automatically retries restored errors with the original persisted ID", async () => {
-  const c = client();
-  await c.save("Ice breaker");
-  c.requests[0].reject(new Error("Confirmation timed out"));
-  await tick();
-  const restored = client(c.storage, { syncEndpoint: "json-service" });
-  assert.equal(restored.context.queue[0].status, "queued");
-  void restored.context.flushLocalSaves();
-  assert.equal(restored.requests[0].payload.requestId, c.requests[0].payload.requestId);
-  restored.requests[0].resolve(confirmation("Ice breaker", 1));
-  await tick();
-  assert.equal(restored.context.queue.length, 0);
-});
-
 test("conflicts retain all local edits and cannot silently overwrite someone else's work", async () => {
   const c = client();
   await c.save("First");
@@ -180,14 +162,19 @@ test("conflicts retain all local edits and cannot silently overwrite someone els
   assert.equal(c.requests.length, 1, "retry requires explicit conflict review");
 });
 
-test("unavailable local storage leaves the editor open and does not send or lose input", async () => {
+test("saving does not read from or write to either browser storage API", async () => {
   const c = client();
-  c.context.localStorage.setItem = () => { throw new Error("Quota exceeded"); };
-  await c.save("Do not lose this");
+  const denied = new Proxy({}, { get() { throw new Error("Browser storage must not be used"); } });
+  c.context.localStorage = denied;
+  c.context.sessionStorage = denied;
+  await c.save("Server only");
   assert.equal(c.element("meetingEditDialog").open, true);
+  assert.equal(c.requests.length, 1);
+  c.requests[0].resolve(confirmation("Server only", 1));
+  await tick();
+  assert.equal(c.state.displayed, "Server only");
   assert.equal(c.context.queue.length, 0);
-  assert.equal(c.requests.length, 0);
-  assert.match(c.element("meetingEditStatus").textContent, /Unable to save on this device/);
+  assert.equal(c.element("meetingEditDialog").open, false);
 });
 
 test("a pending local clear does not change the shared dashboard", () => {
@@ -198,7 +185,7 @@ test("a pending local clear does not change the shared dashboard", () => {
   assert.equal(c.context.queue[0].payload.updates.Theme, "");
 });
 
-test("grouped guest changes are durable together or leave no partial local save", () => {
+test("grouped guest changes only queue in memory", () => {
   const c = client();
   const payloads = [
     {action:'saveDraft',meetingDate:'2099-01-01',section:'attendees',updates:{Attendees:'[]'}},
@@ -206,9 +193,7 @@ test("grouped guest changes are durable together or leave no partial local save"
   ];
   c.context.enqueueDraftSaves(payloads);
   assert.equal(c.context.queue.length, 2);
-  assert.equal(JSON.parse([...c.storage.values()][0]).length, 2);
-  c.context.localStorage.setItem = () => { throw new Error('Quota'); };
-  assert.throws(() => c.context.enqueueDraftSaves(payloads), /Unable to keep/);
+  assert.equal(c.storage.size, 0);
   assert.equal(c.context.queue.length, 2);
 });
 
