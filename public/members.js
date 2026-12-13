@@ -51,7 +51,14 @@
             <label>Nick name <input name="korean_name" maxlength="100"></label>
             <label>Phone Number <input name="phone" type="tel" maxlength="50"></label>
             <label>Member Since <input data-member-since readonly></label>
-            <label>Pathway Stage <input name="pathway_stage" maxlength="150" placeholder="Pathway name and level"></label>
+          </div>
+          <h4>Education &amp; Speeches</h4>
+          <div class="members-fields">
+            <label>Current Credential <input name="current_credential" maxlength="100"></label>
+            <label>Highest Achievement <input name="highest_achievement" maxlength="150"></label>
+            <label>Pathway Stage <input name="pathway_stage" maxlength="150"></label>
+            <label>Last Speech <input data-last-speech readonly></label>
+            <label>Completed Learning <input name="completed_learning" maxlength="500"></label>
           </div>
         </form>
         <section data-member-terms hidden>
@@ -280,6 +287,7 @@
       }
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
+    find("last-speech").value = member?.last_speech || "—";
     find("member-terms").hidden = !member;
     find("member-activity").open = false;
     renderDues();

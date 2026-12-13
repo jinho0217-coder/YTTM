@@ -85,7 +85,7 @@
 [data-member-periods] span { color: #20624c; font-size: 13px; }
 [data-member-periods] button { margin-left: auto; min-height: 34px; padding: 6px 12px; }
 .members-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .75rem; }
-.members-fields label:last-child { grid-column: 1 / -1; }
+.members-fields label:last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 520px) {
   .members-fields { grid-template-columns: minmax(0,1fr); }
   [data-term-form] button { flex: 1 0 auto; }
