@@ -53,6 +53,13 @@
 .members-toolbar { display: flex; gap: .6rem; }
 .members-toolbar .compact-label { display: none; }
 .members-dialog [data-member-activity] summary { cursor: pointer; font-weight: 700; padding: .5rem 0; }
+.members-dialog [data-progress] { padding: 10px 12px; background: #f1f5f7; border-radius: 8px; font-size: 14px; }
+[data-progress] summary { cursor: pointer; font-weight: 700; }
+.members-dialog [data-progress] select { width: auto; margin-top: 12px; }
+[data-comparison] dl { margin: 0; }
+[data-comparison] dl div { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 0; border-top: 1px solid #cddce3; }
+[data-comparison] dt { color: var(--muted); }
+[data-comparison] dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 810px) {
   .members-dialog { padding: .75rem; }
   .members-toolbar { gap: .25rem; }

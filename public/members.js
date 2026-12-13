@@ -52,13 +52,15 @@
             <label>Phone Number <input name="phone" type="tel" maxlength="50"></label>
             <label>Member Since <input data-member-since readonly></label>
           </div>
-          <h4>Education &amp; Speeches</h4>
+          <h4 data-education-heading>Education</h4>
           <div class="members-fields">
             <label>Current Credential <input name="current_credential" maxlength="100"></label>
             <label>Highest Achievement <input name="highest_achievement" maxlength="150"></label>
+            <label>Completed Learning <input name="completed_learning" maxlength="500"></label>
+          </div>
+          <div class="members-fields">
             <label>Pathway Stage <input name="pathway_stage" maxlength="150"></label>
             <label>Last Speech <input data-last-speech readonly></label>
-            <label>Completed Learning <input name="completed_learning" maxlength="500"></label>
           </div>
         </form>
         <section data-member-terms hidden>
@@ -68,6 +70,11 @@
             <button class="secondary-button">Mark as Paid</button>
           </form>
           <ul class="members-list" data-member-periods></ul>
+          <details data-progress>
+            <summary data-progress-title>Quarterly progress</summary>
+            <select data-quarter aria-label="Compare quarter"></select>
+            <div data-comparison></div>
+          </details>
         </section>
         <section class="member-activity-panel">
           <label>Activity Notes <textarea form="memberProfileForm" name="activity_notes" maxlength="10000" rows="2"></textarea></label>
@@ -276,6 +283,56 @@
     ).join("") : "<li>No matching activity in the loaded meetings.</li>";
   }
 
+  const educationFields = [
+    ["current_credential", "Current Credential"],
+    ["highest_achievement", "Highest Achievement"],
+    ["completed_learning", "Completed Learning"],
+  ];
+
+  function renderComparison() {
+    const quarter = find("quarter").value;
+    const history = member?.education_history || {};
+    const key = Object.keys(history).sort().filter(item => item <= quarter).at(-1);
+    if (!key || quarter > find("quarter").dataset.current) {
+      find("comparison").textContent = "No record";
+      return;
+    }
+    const { latest, baseline } = history[key];
+    const start = key === quarter ? baseline : latest;
+    const changes = educationFields.filter(([field]) => start[field] !== latest[field]).length;
+    const rows = educationFields.map(([field, label]) => {
+      const before = escapeHtml(start[field] || "—");
+      const after = escapeHtml(latest[field] || "—");
+      return `<div><dt>${label}</dt><dd>${before === after ? after : before + " → <strong>" + after + "</strong>"}</dd></div>`;
+    });
+    find("comparison").innerHTML = `<p>${changes} of 3 fields changed</p><dl>${rows.join("")}</dl>`;
+  }
+
+  function renderQuarterlyProgress() {
+    const [year, month] = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" })
+      .format(new Date()).split("-").map(Number);
+    const current = year * 4 + Math.floor((month - 1) / 3);
+    const label = index => Math.floor(index / 4) + " Q" + (index % 4 + 1);
+    find("education-heading").textContent = "Education · " + label(current);
+    const first = Object.keys(member?.education_history || {}).sort()[0];
+    find("progress").hidden = !first;
+    const select = find("quarter");
+    select.replaceChildren();
+    find("comparison").replaceChildren();
+    if (!first) return;
+    select.dataset.current = label(current).replace(" ", "-");
+    const [termYear, half] = termForm.elements.term.value.split(" ");
+    const start = Number(termYear) * 4 + (half === "H1" ? 0 : 2);
+    find("progress-title").textContent = "Quarterly progress · " + termForm.elements.term.value;
+    for (let i = start; i <= start + 1; i++) {
+      select.add(new Option(label(i), label(i).replace(" ", "-")));
+    }
+    select.selectedIndex = current > start ? 1 : 0;
+    renderComparison();
+  }
+  find("quarter").addEventListener("change", renderComparison);
+  termForm.elements.term.addEventListener("change", renderQuarterlyProgress);
+
   async function showMember(id) {
     member = id ? (await request("member", { id })).member : null;
     memberForm.reset();
@@ -288,6 +345,8 @@
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
     find("last-speech").value = member?.last_speech || "—";
+    find("progress").open = false;
+    renderQuarterlyProgress();
     find("member-terms").hidden = !member;
     find("member-activity").open = false;
     renderDues();
