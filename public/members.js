@@ -17,8 +17,10 @@
     </form>
     <div data-admin-menu hidden>
       <nav class="members-toolbar" aria-label="Admin options">
-        <button type="button" class="secondary-button" data-admin-members><span data-members-label>Member Management</span><span class="compact-label">Members</span></button>
-        <button type="button" class="secondary-button" data-admin-password><span class="full-label">Change </span>Password</button>
+        <button type="button" class="secondary-button" data-admin-members><span data-members-label>Member Management</span><span class="compact-label" data-members-short>Members</span></button>
+        <button type="submit" form="memberProfileForm" class="primary-button" data-save-member hidden>Save<span class="full-label"> Member</span></button>
+        <button type="button" class="secondary-button" data-delete-member hidden>Delete<span class="full-label"> Member</span></button>
+        <button type="button" class="secondary-button" data-admin-password aria-label="Change Password"><span class="full-label">Change Password</span><span class="compact-label">PIN</span></button>
         <button type="button" class="secondary-button" data-admin-logout>Sign out</button>
       </nav>
       <section data-member-list hidden>
@@ -48,7 +50,7 @@
             <button class="secondary-button">Mark as Paid</button>
           </form>
         </section>
-        <form data-member-form>
+        <form id="memberProfileForm" data-member-form>
           <div class="members-fields">
             <label>Name <input name="english_name" maxlength="100" required></label>
             <label>Korean Name <input name="korean_name" maxlength="100"></label>
@@ -56,13 +58,11 @@
             <label>Member Since <input name="joined_on" type="date"></label>
             <label>Pathway Stage <input name="pathway_stage" maxlength="150" placeholder="Pathway name and level"></label>
           </div>
-          <h4>Detailed Activity</h4>
-          <ul class="members-list" data-member-history></ul>
+          <details data-member-activity>
+            <summary>Detailed Activity</summary>
+            <ul class="members-list" data-member-history></ul>
+          </details>
           <label>Activity Notes <textarea name="activity_notes" maxlength="10000" rows="4"></textarea></label>
-          <div class="members-toolbar">
-            <button class="primary-button">Save Member</button>
-            <button type="button" class="secondary-button" data-delete-member hidden>Delete Member</button>
-          </div>
         </form>
       </section>
       <form data-admin-pin-form hidden>
@@ -93,7 +93,11 @@
   let working = false;
 
   function show(pane) {
-    find("members-label").textContent = pane === find("member-detail") ? "Back to Members" : "Member Management";
+    const editing = pane === find("member-detail");
+    find("members-label").textContent = editing ? "Back to Members" : "Member Management";
+    find("members-short").textContent = editing ? "Back" : "Members";
+    find("save-member").hidden = !editing;
+    find("delete-member").hidden = !editing || !member;
     for (const panel of panes) panel.hidden = panel !== pane;
   }
 
@@ -251,7 +255,7 @@
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
     find("member-terms").hidden = !member;
-    find("delete-member").hidden = !member;
+    find("member-activity").open = false;
     const terms = [...(member?.yttm_member_terms || [])].sort((left, right) => right.starts_on.localeCompare(left.starts_on));
     find("member-periods").innerHTML = terms.length ? terms.map(term => `
       <li><span>${escapeHtml(termLabel(term))}</span>

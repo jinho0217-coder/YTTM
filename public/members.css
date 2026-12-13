@@ -27,10 +27,11 @@
 .members-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
 .members-toolbar { display: flex; gap: .6rem; }
 .members-toolbar .compact-label { display: none; }
-@media (max-width: 540px) {
+.members-dialog [data-member-activity] summary { cursor: pointer; font-weight: 700; padding: .5rem 0; }
+@media (max-width: 810px) {
   .members-dialog { padding: .75rem; }
-  .members-toolbar { gap: .35rem; }
-  .members-toolbar button { flex: 1 1 auto; padding-inline: .3rem; white-space: nowrap; }
+  .members-toolbar { gap: .25rem; }
+  .members-toolbar button { flex: 1 1 auto; padding-inline: .2rem; white-space: nowrap; }
   .members-toolbar [data-members-label], .members-toolbar .full-label { display: none; }
   .members-toolbar .compact-label { display: inline; }
 }
