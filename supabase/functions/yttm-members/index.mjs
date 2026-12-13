@@ -68,8 +68,10 @@ Deno.serve(async request => {
   try {
     if (request.method === "GET") {
       const meetingDate = date(new URL(request.url).searchParams.get("date"));
-      const rows = await database(`yttm_member_terms?select=yttm_members!inner(english_name)&starts_on=lte.${meetingDate}&ends_on=gte.${meetingDate}`);
-      const names = [...new Set(rows.map(row => row.yttm_members.english_name))].sort((left, right) => left.localeCompare(right));
+      const rows = await database(`yttm_member_terms?select=yttm_members!inner(english_name,korean_name)&starts_on=lte.${meetingDate}&ends_on=gte.${meetingDate}`);
+      const names = [...new Set(rows.map(({ yttm_members: member }) =>
+        member.korean_name?.trim() || member.english_name
+      ))].sort((left, right) => left.localeCompare(right));
       return reply({ names });
     }
     if (request.method !== "POST") return reply({ error: "Method not allowed." }, 405);

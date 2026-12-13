@@ -29,15 +29,16 @@ function service(database) {
     : handle(new Request(`https://members.test?date=${body.date}`));
 }
 
-test("public lookup checks both inclusive term boundaries and returns only unique English names", async () => {
+test("public lookup returns unique active nicknames, falling back to the name", async () => {
   const handle = service(url => {
     assert.equal(url.searchParams.get("starts_on"), "lte.2026-11-29");
     assert.equal(url.searchParams.get("ends_on"), "gte.2026-11-29");
-    assert.equal(url.searchParams.get("select"), "yttm_members!inner(english_name)");
-    return ["Jiwon", "Jin", "Jin"].map(english_name => ({ yttm_members: { english_name, phone: "private" } }));
+    assert.equal(url.searchParams.get("select"), "yttm_members!inner(english_name,korean_name)");
+    return [["Jiwon", " "], ["Jinho Lim", "Jin"], ["Jinho Lim", "Jin"], ["Stella Yang", "Stella"]]
+      .map(([english_name, korean_name]) => ({ yttm_members: { english_name, korean_name, phone: "private" } }));
   });
   const result = await handle(null, { date: "2026-11-29" });
-  assert.deepEqual(await result.json(), { names: ["Jin", "Jiwon"] });
+  assert.deepEqual(await result.json(), { names: ["Jin", "Jiwon", "Stella"] });
   assert.equal((await handle(null, { date: "2026-02-30" })).status, 400);
 });
 

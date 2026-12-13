@@ -446,9 +446,7 @@ function parseCsv(text) {
 
 function clean(value) { return String(value ?? "").trim(); }
 function normalizeName(value) {
-  let name = assignmentName(value).replace(/\s*\([^)]*\)\s*$/, "").trim();
-  const aliases = { Shilry: "Shirly", EunJeong: "Eunjeong", "Q-Sun": "Q Sun", Stella: "Stella Yang" };
-  name = aliases[name] || name;
+  const name = assignmentPersonName(value).replace(/\s*\([^)]*\)\s*$/, "").trim();
   const blocked = /^(no meeting|education|speech contest|area |division |district |february|[-~])|session$/i;
   return !name || blocked.test(name) ? "" : name;
 }

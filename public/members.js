@@ -246,7 +246,7 @@
 
   function renderActivity() {
     const history = find("member-history");
-    const name = normalizeName(member?.english_name || "").toLocaleLowerCase();
+    const name = normalizeName(member?.korean_name?.trim() || member?.english_name || "").toLocaleLowerCase();
     const model = state.model;
     const today = sheetDateValue(new Date());
     const entries = name && model ? model.columns.flatMap(meeting => {

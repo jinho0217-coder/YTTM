@@ -14,20 +14,22 @@ function client() {
 }
 test("tentative names preserve identity and never count as confirmed", () => {
   const c = client();
+  assert.equal(c.normalizeName("Stella"), "Stella");
   assert.equal(c.normalizeName("◷ Jin"), "Jin");
-  assert.equal(c.normalizeName("◷ Shilry"), "Shirly");
+  assert.equal(c.normalizeName("◷ Shilry"), "Shilry");
   assert.equal(c.confirmedAssignment("◷ Jin"), false);
   assert.equal(c.confirmedAssignment("Jin"), true);
   assert.equal(c.confirmedAssignment(""), false);
   assert.equal(c.assignmentName("◷ Jin"), "Jin");
 });
 
-test("attendees merge aliases and multiple roles, keep guests without roles, and isolate meeting dates", () => {
+test("attendees keep distinct spellings and merge multiple roles, keep guests without roles, and isolate meeting dates", () => {
   const c = client();
   const rows = [["Date", "2099-01-01", "2099-01-08"], ["Chairperson", "◷ Jin", "Other"], ["Speaker 1", "Jin", ""], ["Timer", "Shilry", ""], ["Attendees", JSON.stringify([{ name: "Guest", guest: true }, { name: "Shirly", guest: true }]), ""]];
   const model = c.buildModel(rows, []);
   const people = c.meetingAttendees(model, model.columns[0]);
-  assert.equal(people.length, 3);
+  assert.equal(people.length, 4);
+  assert.equal(people.find(p => p.name === "Shilry").roles[0].label, "Timer");
   const jin = people.find(p => p.name === "Jin");
   assert.equal(jin.roles.length, 1);
   assert.equal(jin.roles[0].label, 'Speaker 1');
