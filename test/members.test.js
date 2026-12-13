@@ -58,6 +58,26 @@ test("member deletion requires an admin session and targets one validated ID", a
   assert.equal(deletes, 2);
 });
 
+test("batch dues validate the full selection and ignore duplicate payments in one write", async () => {
+  const token = "a".repeat(72);
+  const other = "bbbbbbbb-aaaa-bbbb-cccc-0123456789ab";
+  const dates = { starts_on: "2026-07-01", ends_on: "2026-12-31" };
+  let writes = 0;
+  const handle = service((url, init) => {
+    if (url.pathname.endsWith("/yttm_member_admin_sessions")) return [{}];
+    assert.equal(url.pathname, "/rest/v1/yttm_member_terms");
+    assert.equal(init.method, "POST");
+    assert.match(init.headers.prefer, /resolution=ignore-duplicates/);
+    assert.deepEqual(JSON.parse(init.body), [memberId, other].map(member_id => ({ member_id, ...dates })));
+    writes++;
+  });
+  const batch = { ids: [memberId, other, memberId], ...dates };
+  assert.equal((await handle("addTerms", batch)).status, 401);
+  assert.equal((await handle("addTerms", { ...batch, ids: [memberId, "bad"] }, token)).status, 400);
+  assert.equal((await handle("addTerms", batch, token)).status, 200);
+  assert.equal(writes, 1);
+});
+
 test("private member operations require a live session", async () => {
   const handle = service(url => {
     assert.ok(url.pathname.endsWith("/yttm_member_admin_sessions"));

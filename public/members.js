@@ -24,20 +24,19 @@
         <button type="button" class="secondary-button" data-admin-logout>Sign out</button>
       </nav>
       <section data-member-list hidden>
-        <h3>Member Management</h3>
-        <div class="members-actions">
-          <label>Membership term <select data-member-term></select></label>
-          <label>Search members <input type="search" data-member-search></label>
-          <button type="button" class="secondary-button" data-member-add>Add with details</button>
+        <div class="roster-tools">
+          <select aria-label="Dues term" data-member-term></select>
+          <button type="button" data-toggle-add aria-expanded="false" class="secondary-button">+ Add members</button>
         </div>
-        <form data-quick-add>
-          <label>Member names
-            <textarea data-names rows="3" required placeholder="Type or paste one name per line"></textarea>
-          </label>
-          <small>Select a saved name below to add details later. Existing names are skipped.</small>
+        <form data-quick-add hidden>
+          <textarea aria-label="Member names" data-names rows="3" required placeholder="Type or paste one name per line"></textarea>
           <button class="primary-button">Add members</button>
         </form>
-        <p data-paid-count></p>
+        <div class="dues-batch">
+          <label><input type="checkbox" data-check-visible> Select unpaid</label>
+          <span data-paid-count></span>
+          <button type="button" class="primary-button" data-pay-selected hidden>Mark as Paid</button>
+        </div>
         <ul class="members-list" data-member-rows></ul>
       </section>
       <section data-member-detail hidden>
@@ -91,6 +90,7 @@
   const formValues = form => Object.fromEntries(new FormData(form));
   let session = "";
   let members = [];
+  const selectedIds = new Set();
   let member = null;
   let sessionVersion = 0;
   let working = false;
@@ -108,7 +108,9 @@
     sessionVersion++;
     session = "";
     members = [];
+    selectedIds.clear();
     names.value = "";
+    toggleAdd(false);
     names.readOnly = false;
     member = null;
     for (const key of ["member-rows", "member-history", "member-periods"]) find(key).replaceChildren();
@@ -188,7 +190,6 @@
   }
 
   function renderList() {
-    const query = find("member-search").value.trim().toLocaleLowerCase();
     const { starts_on, ends_on } = termDates(termFilter.value);
     const roster = members.map(person => {
       const terms = person.yttm_member_terms.filter(term => term.starts_on <= ends_on && term.ends_on >= starts_on);
@@ -202,20 +203,37 @@
       return { person, paid: covered >= ends_on, partial: terms.length > 0 };
     });
     const paidCount = roster.filter(row => row.paid).length;
-    find("paid-count").textContent = `${paidCount} paid ${paidCount === 1 ? "member" : "members"} for ${termFilter.value}`;
-    const results = roster.filter(({ person }) =>
-      [person.english_name, person.korean_name].some(name => name.toLocaleLowerCase().includes(query))
-    ).sort((left, right) => Number(right.paid) - Number(left.paid) ||
+    find("paid-count").textContent = `${paidCount} of ${members.length} paid`;
+    const results = roster.sort((left, right) => Number(right.paid) - Number(left.paid) ||
       left.person.english_name.localeCompare(right.person.english_name));
     find("member-rows").innerHTML = results.length ? results.map(({ person, paid, partial }) => `
-      <li><button type="button" class="secondary-button" data-open-member="${escapeHtml(person.id)}">${escapeHtml(person.english_name)}</button>
-      <span>${escapeHtml(person.korean_name)}</span><span>${paid ? "Paid" : partial ? "Partial coverage" : "Unpaid"}</span></li>`
+      <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled" : selectedIds.has(person.id) ? "checked" : ""}>
+      <button type="button" data-open-member="${escapeHtml(person.id)}">
+        <strong>${escapeHtml(person.english_name)}</strong><span>${escapeHtml(person.korean_name)}</span>
+      </button>
+      <span class="dues-state ${paid ? "is-paid" : ""}">${paid ? "Paid" : partial ? "Partial" : "Unpaid"}</span></li>`
     ).join("") : '<li>No members found.</li>';
+    updatePaymentSelection();
+  }
+
+  function updatePaymentSelection() {
+    const visible = admin.querySelectorAll("[data-pay-id]:enabled");
+    const count = [...visible].filter(box => box.checked).length;
+    const all = find("check-visible");
+    all.disabled = !visible.length;
+    all.checked = count > 0 && count === visible.length;
+    all.indeterminate = count > 0 && count < visible.length;
+    const pay = find("pay-selected");
+    pay.disabled = !selectedIds.size;
+    pay.hidden = !selectedIds.size;
+    find("paid-count").hidden = !!selectedIds.size;
+    pay.textContent = `Mark as Paid (${selectedIds.size})`;
   }
 
   async function showMembers() {
     const result = await request("list");
     members = result.members;
+    selectedIds.clear();
     populateTerms();
     renderList();
     show(find("member-list"));
@@ -296,14 +314,59 @@
     if (session) void request("logout").catch(() => {});
     resetSession();
   });
-  find("member-search").addEventListener("input", renderList);
-  termFilter.addEventListener("change", renderList);
+  termFilter.addEventListener("change", () => {
+    selectedIds.clear();
+    renderList();
+  });
+  find("member-rows").addEventListener("change", event => {
+    const id = event.target.dataset.payId;
+    if (!id) return;
+    if (event.target.checked) selectedIds.add(id);
+    else selectedIds.delete(id);
+    updatePaymentSelection();
+  });
+  find("check-visible").addEventListener("change", event => {
+    for (const box of admin.querySelectorAll("[data-pay-id]:enabled")) {
+      box.checked = event.target.checked;
+      if (box.checked) selectedIds.add(box.dataset.payId);
+      else selectedIds.delete(box.dataset.payId);
+    }
+    updatePaymentSelection();
+  });
+  find("pay-selected").addEventListener("click", async event => {
+    if (working || !selectedIds.size) return;
+    const term = termFilter.value;
+    const people = members.filter(person => selectedIds.has(person.id));
+    const names = people.map(person => [person.english_name, person.korean_name].filter(Boolean).join(" "));
+    if (!window.confirm(`Mark ${people.length} as paid for ${term}?\n\n${names.join(", ")}`)) return;
+    const panel = find("member-list");
+    panel.inert = true;
+    await run(event.currentTarget, async () => {
+      const dates = termDates(term);
+      await request("addTerms", { ids: people.map(person => person.id), ...dates });
+      for (const person of people) person.yttm_member_terms.push(dates);
+      selectedIds.clear();
+      clearSuggestions();
+      renderList();
+      status.textContent = `${people.length} marked as paid for ${term}.`;
+    });
+    panel.inert = false;
+    updatePaymentSelection();
+  });
   find("admin-members").addEventListener("click", event => run(event.currentTarget, showMembers));
   find("admin-password").addEventListener("click", () => { if (!working) showPassword(); });
   find("admin-logout").addEventListener("click", event => run(event.currentTarget, async () => {
     try { await request("logout"); } finally { resetSession(); }
   }));
-  find("member-add").addEventListener("click", event => run(event.currentTarget, () => showMember()));
+  function toggleAdd(open) {
+    find("quick-add").hidden = !open;
+    find("toggle-add").setAttribute("aria-expanded", String(open));
+    find("toggle-add").textContent = open ? "Close" : "+ Add members";
+    if (open) names.focus();
+  }
+  find("toggle-add").addEventListener("click", () => {
+    if (!working) toggleAdd(find("quick-add").hidden);
+  });
   find("quick-add").addEventListener("submit", event => {
     event.preventDefault();
     void run(event.submitter, async () => {
@@ -324,7 +387,6 @@
         });
         const total = remaining.length;
         names.value = remaining.join("\n");
-        find("member-search").value = "";
         renderList();
         while (remaining.length) {
           status.textContent = `Adding ${added + 1} of ${total}…`;
@@ -338,7 +400,7 @@
           added++;
         }
         status.textContent = `Added ${added}. Skipped ${lines.length - total} duplicate names.`;
-        names.focus();
+        toggleAdd(false);
       } catch (error) {
         throw new Error(`Added ${added}. ${error.message}`);
       } finally {
@@ -382,6 +444,7 @@
     void run(event.currentTarget, async () => {
       await request("deleteMember", { id });
       members = members.filter(person => person.id !== id);
+      selectedIds.delete(id);
       member = null;
       clearSuggestions();
       renderList();

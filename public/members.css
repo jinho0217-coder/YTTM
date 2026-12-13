@@ -25,6 +25,30 @@
 
 .members-dialog [role="status"]:empty { display: none; }
 .members-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.roster-tools, .dues-batch { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.roster-tools { margin-top: 20px; border-top: 1px solid var(--line); padding: 16px 0; }
+.members-dialog .roster-tools select { width: auto; max-width: 55%; font-size: 14px; background: white; border-color: var(--line); }
+.roster-tools button { color: var(--red); padding-inline: 10px; }
+.dues-batch { min-height: 48px; padding: 0 10px; background: #eeeae3; border-radius: 8px; font-size: 13px; }
+.members-dialog .dues-batch label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.dues-batch button { padding: 6px 10px; min-height: 36px; }
+.members-dialog [data-member-rows] { margin: 0; }
+.members-dialog [data-member-rows] li { padding: 6px 10px; flex-wrap: nowrap; gap: 10px; border-color: var(--line); }
+[data-member-rows] li:has(:checked) { background: #faeded; }
+[data-open-member] { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; flex: 1; min-width: 0; padding: 12px 0; border: none; background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+[data-open-member]:hover strong { text-decoration: underline; }
+[data-open-member] span { color: var(--muted); font-size: 13px; }
+.dues-state { font-size: 13px; color: var(--muted); }
+.dues-state.is-paid { color: #20624c; font-weight: 700; }
+.members-dialog [data-member-list] input[type="checkbox"] { margin: 0; flex: none; }
+@media (max-width: 400px) {
+  .dues-batch { padding: 0 5px; font-size: 12px; }
+  .members-dialog [data-member-rows] li { padding-inline: 5px; }
+  .dues-batch button { padding-inline: 6px; }
+  .roster-tools select { flex: 1; }
+}
+.members-dialog [data-quick-add] { margin-top: 16px; }
+.members-dialog input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--red); }
 .members-toolbar { display: flex; gap: .6rem; }
 .members-toolbar .compact-label { display: none; }
 .members-dialog [data-member-activity] summary { cursor: pointer; font-weight: 700; padding: .5rem 0; }

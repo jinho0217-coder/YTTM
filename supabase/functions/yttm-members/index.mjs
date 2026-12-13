@@ -122,6 +122,22 @@ Deno.serve(async request => {
         if (!rows.length) throw new RequestError("Member not found.", 404);
         return reply({ id: rows[0].id });
       }
+      case "addTerms": {
+        if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 1000) {
+          throw new RequestError("Select between 1 and 1,000 members.");
+        }
+        const starts_on = date(input.starts_on);
+        const ends_on = date(input.ends_on);
+        const year = starts_on.slice(0, 4);
+        if (!(starts_on === year + "-01-01" && ends_on === year + "-06-30") &&
+            !(starts_on === year + "-07-01" && ends_on === year + "-12-31")) {
+          throw new RequestError("Select a valid membership term.");
+        }
+        const ids = new Set(input.ids.map(memberId));
+        const rows = [...ids].map(member_id => ({ member_id, starts_on, ends_on }));
+        await database("yttm_member_terms", "POST", rows, "resolution=ignore-duplicates,return=minimal");
+        return reply({ ok: true });
+      }
       case "addTerm":
       case "removeTerm": {
         const member_id = memberId(input.id);
