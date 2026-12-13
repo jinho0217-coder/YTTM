@@ -67,6 +67,13 @@ Deno.serve(async request => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   try {
     if (request.method === "GET") {
+      if (new URL(request.url).searchParams.get("officers") === "current") {
+        const year = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "Asia/Seoul" }).format(new Date());
+        const rows = await database(`yttm_officers?term_year=eq.${year}&select=position,yttm_members!inner(korean_name,english_name)`);
+        return reply({ year, officers: rows.map(({ position, yttm_members: person }) => ({
+          position, name: person.korean_name.trim() || person.english_name,
+        })) });
+      }
       const meetingDate = date(new URL(request.url).searchParams.get("date"));
       const rows = await database(`yttm_member_terms?select=yttm_members!inner(english_name,korean_name)&starts_on=lte.${meetingDate}&ends_on=gte.${meetingDate}`);
       const names = [...new Set(rows.map(({ yttm_members: member }) =>
@@ -99,8 +106,26 @@ Deno.serve(async request => {
       case "logout":
         await database(session, "DELETE");
         return reply({ ok: true });
-      case "list":
-        return reply({ members: await database("yttm_members?select=id,english_name,korean_name,education_history,speech_dates:yttm_speech_dates,yttm_member_terms(starts_on,ends_on)&order=english_name.asc") });
+      case "list": {
+        const [members, officers] = await Promise.all([
+          database("yttm_members?select=id,english_name,korean_name,education_history,speech_dates:yttm_speech_dates,yttm_member_terms(starts_on,ends_on)&order=english_name.asc"),
+          database("yttm_officers?select=term_year,position,member_id,duties"),
+        ]);
+        return reply({ members, officers });
+      }
+      case "saveOfficer": {
+        const positions = ["President", "VPE", "VPM", "VPPR", "Treasurer", "Secretary", "Sergeant at Arms"];
+        if (!positions.includes(input.position) || !Number.isInteger(input.year) || input.year < 1900 || input.year > 9999) {
+          throw new RequestError("Select a valid position and year.");
+        }
+        const officer = {
+          term_year: input.year, position: input.position,
+          member_id: input.member_id === "" ? null : memberId(input.member_id),
+          duties: text(input.duties, 300),
+        };
+        await database("yttm_officers", "POST", officer, "resolution=merge-duplicates,return=minimal");
+        return reply({ officer });
+      }
       case "member": {
         const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=*,speech_dates:yttm_speech_dates,yttm_member_terms(starts_on,ends_on)`);
         if (!rows.length) throw new RequestError("Member not found.", 404);
@@ -138,8 +163,8 @@ Deno.serve(async request => {
         const starts_on = date(input.starts_on);
         const ends_on = date(input.ends_on);
         const year = starts_on.slice(0, 4);
-        if (!(starts_on === year + "-01-01" && ends_on === year + "-06-30") &&
-            !(starts_on === year + "-07-01" && ends_on === year + "-12-31")) {
+        if (!(starts_on === year + "-04-01" && ends_on === year + "-09-30") &&
+            !(starts_on === year + "-10-01" && ends_on === (Number(year) + 1) + "-03-31")) {
           throw new RequestError("Select a valid membership term.");
         }
         const ids = new Set(input.ids.map(memberId));

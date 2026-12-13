@@ -62,7 +62,7 @@ test("member deletion requires an admin session and targets one validated ID", a
 test("batch dues validate the full selection and ignore duplicate payments in one write", async () => {
   const token = "a".repeat(72);
   const other = "bbbbbbbb-aaaa-bbbb-cccc-0123456789ab";
-  const dates = { starts_on: "2026-07-01", ends_on: "2026-12-31" };
+  const dates = { starts_on: "2026-10-01", ends_on: "2027-03-31" };
   let writes = 0;
   const handle = service((url, init) => {
     if (url.pathname.endsWith("/yttm_member_admin_sessions")) return [{}];

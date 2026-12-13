@@ -6,6 +6,20 @@
 }
 
 .members-dialog [hidden] { display: none !important; }
+#clubOfficerList { margin: 10px 0 0; }
+#clubOfficerList div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); }
+#clubOfficerList dd { margin: 0; color: var(--red); font-weight: 700; overflow-wrap: anywhere; }
+[data-officers] { margin-bottom: 12px; border-block: 1px solid var(--line); padding: 12px 0; font-size: 14px; }
+[data-officers] summary { font-weight: 700; cursor: pointer; }
+[data-officer-list] { padding: 0; list-style: none; }
+[data-officer-list] li { display: grid; grid-template-columns: 145px 110px 1fr; gap: 6px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+[data-officer-list] button { text-align: left; background: none; border: none; padding: 5px 0; color: var(--red); font-weight: 700; cursor: pointer; }
+[data-officer-list] span { color: var(--muted); }
+.officer-role { display: block; color: var(--red); font-size: 12px; font-weight: 700; }
+@media (max-width: 620px) {
+  [data-officer-list] li { grid-template-columns: 1fr 1fr; }
+  [data-officer-list] span { grid-column: 1 / -1; }
+}
 #adminSettingsButton[data-review] { position: relative; overflow: visible; }
 #adminSettingsButton[data-review]::after {
   content: attr(data-review);

@@ -33,6 +33,19 @@
           <textarea aria-label="Member names" data-names rows="3" required placeholder="Type or paste one name per line"></textarea>
           <button class="primary-button">Add members</button>
         </form>
+        <details data-officers>
+          <summary data-officer-title>Club officers</summary>
+          <label>Officer year<select data-officer-year></select></label>
+          <ul data-officer-list></ul>
+          <form data-officer-form>
+            <div class="members-fields">
+              <label>Position<select name="position"></select></label>
+              <label>Member<select name="member_id"></select></label>
+              <label>Responsibilities<input name="duties" maxlength="300"></label>
+            </div>
+            <button class="primary-button">Save officer</button>
+          </form>
+        </details>
         <div class="roster-heading">
           <strong data-roster-title></strong>
           <button type="button" data-record-dues></button>
@@ -116,6 +129,39 @@
   const formValues = form => Object.fromEntries(new FormData(form));
   let session = "";
   let members = [];
+  let officers = [];
+  const officerForm = find("officer-form");
+  const responsibilities = {
+    President: "Club operations and leadership",
+    VPE: "Meetings, education programs and Pathways progress",
+    VPM: "Guest invitations, recruitment and member retention",
+    VPPR: "Club promotion, social media, posters and external communications",
+    Treasurer: "Dues, expenses and budget",
+    Secretary: "Minutes, membership records and club records",
+    "Sergeant at Arms": "Venue, equipment, meeting setup and cleanup",
+  };
+  for (const position of Object.keys(responsibilities)) {
+    officerForm.elements.position.add(new Option(position, position));
+  }
+  document.getElementById("guestGuideButton").addEventListener("click", async () => {
+    const title = document.getElementById("clubOfficerTitle");
+    const list = document.getElementById("clubOfficerList");
+    list.textContent = "Loading…";
+    try {
+      const url = new URL(endpoint);
+      url.searchParams.set("officers", "current");
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const { year, officers } = await response.json();
+      title.textContent = `Club officers · ${year}`;
+      const names = new Map(officers.map(row => [row.position, row.name]));
+      list.innerHTML = Object.keys(responsibilities).filter(role => names.has(role))
+        .map(role => `<div><dt>${role}</dt><dd>${escapeHtml(names.get(role))}</dd></div>`).join("") ||
+        "No officers announced yet.";
+    } catch {
+      list.textContent = "Officer list unavailable. Please reopen the guide to retry.";
+    }
+  });
   const selectedIds = new Set();
   let showPaid = true;
   let member = null;
@@ -136,6 +182,12 @@
     session = "";
     refreshReview();
     members = [];
+    officers = [];
+    find("officer-year").replaceChildren();
+    find("officers").open = false;
+    find("officer-list").replaceChildren();
+    officerForm.reset();
+    officerForm.elements.member_id.replaceChildren();
     showPaid = true;
     selectedIds.clear();
     names.value = "";
@@ -188,21 +240,31 @@
   function termDates(value) {
     const [year, half] = value.split(" ");
     return half === "H1"
-      ? { starts_on: year + "-01-01", ends_on: year + "-06-30" }
-      : { starts_on: year + "-07-01", ends_on: year + "-12-31" };
+      ? { starts_on: year + "-04-01", ends_on: year + "-09-30" }
+      : { starts_on: year + "-10-01", ends_on: (Number(year) + 1) + "-03-31" };
+  }
+
+  function periodName(term) {
+    const [year, half] = term.split(" ");
+    return half === "H1" ? `Apr–Sep ${year}` : `Oct ${year}–Mar ${Number(year) + 1}`;
   }
 
   function termLabel(term) {
     const year = term.starts_on.slice(0, 4);
-    const label = year + (term.starts_on.slice(5, 7) <= "06" ? " H1" : " H2");
+    const label = year + (term.starts_on.slice(5, 7) <= "09" ? " H1" : " H2");
     const dates = termDates(label);
     return dates.starts_on === term.starts_on && dates.ends_on === term.ends_on
-      ? label : `Legacy payment: ${term.starts_on} to ${term.ends_on}`;
+      ? periodName(label) : `${term.starts_on} to ${term.ends_on}`;
+  }
+
+  function seoulDate() {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
   }
 
   function currentTerm() {
-    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
-    return today.slice(0, 4) + (today.slice(5, 7) <= "06" ? " H1" : " H2");
+    const [year, month] = seoulDate().split("-").map(Number);
+    if (month < 4) return (year - 1) + " H2";
+    return year + (month <= 9 ? " H1" : " H2");
   }
 
   function populateTerms() {
@@ -218,11 +280,15 @@
     }
     termFilter.replaceChildren();
     for (let y = last; y >= first; y--) {
-      termFilter.add(new Option(y + " H2 (Jul–Dec)", y + " H2"));
-      termFilter.add(new Option(y + " H1 (Jan–Jun)", y + " H1"));
+      for (const term of [y + " H2", y + " H1"]) termFilter.add(new Option(periodName(term), term));
     }
     termFilter.value = selected;
     termForm.elements.term.innerHTML = termFilter.innerHTML;
+    const yearSelect = find("officer-year");
+    const selectedYear = yearSelect.value || seoulDate().slice(0, 4);
+    yearSelect.replaceChildren();
+    for (let y = last; y >= first; y--) yearSelect.add(new Option(String(y)));
+    yearSelect.value = selectedYear;
   }
 
   function termEducation(person, term) {
@@ -243,7 +309,59 @@
       `<span class="roster-value" data-label="${label}">${escapeHtml(value)}</span>`).join("");
   }
 
+  function officerYear() {
+    return Number(find("officer-year").value);
+  }
+  find("officer-year").addEventListener("change", renderList);
+
+  function selectOfficer() {
+    const position = officerForm.elements.position.value;
+    const row = officers.find(item => item.term_year === officerYear() && item.position === position);
+    officerForm.elements.member_id.value = row?.member_id || "";
+    officerForm.elements.duties.value = row?.duties ?? responsibilities[position];
+  }
+
+  function renderOfficers() {
+    const year = officerYear();
+    find("officer-title").textContent = `Club officers · ${year} (Jan–Dec)`;
+    const select = officerForm.elements.member_id;
+    select.replaceChildren(new Option("Unassigned", ""));
+    const namesById = new Map();
+    for (const person of members) {
+      const display = [person.korean_name, person.english_name].filter(Boolean).join(" · ");
+      select.add(new Option(display, person.id));
+      namesById.set(person.id, person.korean_name || person.english_name);
+    }
+    find("officer-list").innerHTML = Object.keys(responsibilities).map(position => {
+      const row = officers.find(item => item.term_year === year && item.position === position);
+      return `<li><button type="button" data-position="${position}">${position}</button>
+        <strong>${escapeHtml(namesById.get(row?.member_id) || "Unassigned")}</strong>
+        <span>${escapeHtml(row?.duties ?? responsibilities[position])}</span></li>`;
+    }).join("");
+    selectOfficer();
+  }
+  officerForm.elements.position.addEventListener("change", selectOfficer);
+  find("officer-list").addEventListener("click", event => {
+    if (!event.target.dataset.position || working) return;
+    officerForm.elements.position.value = event.target.dataset.position;
+    selectOfficer();
+    officerForm.elements.member_id.focus();
+  });
+  officerForm.addEventListener("submit", event => {
+    event.preventDefault();
+    void run(event.submitter, async () => {
+      const year = officerYear();
+      const fields = formValues(officerForm);
+      const { officer } = await request("saveOfficer", { ...fields, year });
+      officers = officers.filter(row => row.term_year !== year || row.position !== officer.position);
+      officers.push(officer);
+      renderList();
+      status.textContent = `${year} · ${officer.position} saved.`;
+    });
+  });
+
   function renderList() {
+    renderOfficers();
     const reviewTerm = currentTerm();
     find("roster-summary").hidden = !showPaid;
     const { starts_on, ends_on } = termDates(termFilter.value);
@@ -267,12 +385,14 @@
       <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled hidden" : selectedIds.has(person.id) ? "checked" : ""}>
       <button type="button" class="${paid ? "roster-columns" : ""}" data-open-member="${escapeHtml(person.id)}">
         <span class="roster-name"><strong>${escapeHtml(person.english_name)}</strong> ${escapeHtml(person.korean_name)}
+          ${officers.filter(row => row.term_year === officerYear() && row.member_id === person.id)
+            .map(row => `<small class="officer-role">${escapeHtml(row.position)}</small>`).join("")}
           ${paid && termFilter.value === reviewTerm && !person.education_history?.[reviewTerm] ? '<small class="review-flag">Update</small>' : ""}
         </span>
         ${paid ? rosterMetrics(person) : ""}
       </button>
       ${!paid && partial ? '<span class="dues-state">Partial</span>' : ""}</li>`
-    ).join("") : `<li>${showPaid ? "No active members" : "No additional members to register"} for ${escapeHtml(termFilter.value)}.</li>`;
+    ).join("") : `<li>${showPaid ? "No active members" : "No additional members to register"} for ${periodName(termFilter.value)}.</li>`;
     updatePaymentSelection();
   }
 
@@ -292,6 +412,7 @@
   async function showMembers() {
     const result = await request("list");
     members = result.members;
+    officers = result.officers || [];
     selectedIds.clear();
     populateTerms();
     renderList();
@@ -331,8 +452,8 @@
 
   function renderTermProgress() {
     const term = termForm.elements.term.value;
-    find("education-heading").textContent = "Education · " + term;
-    find("progress-title").textContent = "Education progress · " + term;
+    find("education-heading").textContent = "Education · " + periodName(term);
+    find("progress-title").textContent = "Education progress · " + periodName(term);
     const record = termEducation(member, term);
     const editable = term === currentTerm();
     for (const [key] of educationFields) {
@@ -450,8 +571,8 @@
       message.hidden = !needsUpdate;
       if (needsUpdate) {
         message.textContent = active === 0
-          ? `${term} · Record membership dues to update the active roster.`
-          : `${term} · Review education for ${pending} ${pending === 1 ? "member" : "members"}. Open each marked profile and select Save Member to confirm.`;
+          ? `${periodName(term)} · Record membership dues to update the active roster.`
+          : `${periodName(term)} · Review education for ${pending} ${pending === 1 ? "member" : "members"}. Open each marked profile and select Save Member to confirm.`;
         adminButton.dataset.review = pending ? String(pending) : "!";
         adminButton.title = message.textContent;
         adminButton.setAttribute("aria-label", "Admin · " + message.textContent);
@@ -504,7 +625,7 @@
     const term = termFilter.value;
     const people = members.filter(person => selectedIds.has(person.id));
     const names = people.map(person => [person.english_name, person.korean_name].filter(Boolean).join(" "));
-    if (!window.confirm(`Mark ${people.length} as paid for ${term}?\n\n${names.join(", ")}`)) return;
+    if (!window.confirm(`Mark ${people.length} as paid for ${periodName(term)}?\n\n${names.join(", ")}`)) return;
     const panel = find("member-list");
     panel.inert = true;
     await run(event.currentTarget, async () => {
@@ -515,7 +636,7 @@
       selectedIds.clear();
       clearSuggestions();
       renderList();
-      status.textContent = `${people.length} marked as paid for ${term}.`;
+      status.textContent = `${people.length} marked as paid for ${periodName(term)}.`;
     });
     panel.inert = false;
     updatePaymentSelection();
@@ -643,7 +764,7 @@
       clearSuggestions();
       member.yttm_member_terms.push(termDates(term));
       renderDues();
-      status.textContent = term + " marked as paid.";
+      status.textContent = periodName(term) + " marked as paid.";
     });
   });
   pinForm.addEventListener("submit", event => {
