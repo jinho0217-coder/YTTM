@@ -25,6 +25,15 @@
 
 .members-dialog [role="status"]:empty { display: none; }
 .members-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.members-toolbar { display: flex; gap: .6rem; }
+.members-toolbar .compact-label { display: none; }
+@media (max-width: 540px) {
+  .members-dialog { padding: .75rem; }
+  .members-toolbar { gap: .35rem; }
+  .members-toolbar button { flex: 1 1 auto; padding-inline: .3rem; white-space: nowrap; }
+  .members-toolbar [data-members-label], .members-toolbar .full-label { display: none; }
+  .members-toolbar .compact-label { display: inline; }
+}
 .members-dialog .members-actions[data-term-form] { display: flex; }
 .members-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; }
 .members-list { padding: 0; list-style: none; }

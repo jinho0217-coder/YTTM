@@ -16,9 +16,9 @@
       <button class="primary-button">Sign in</button>
     </form>
     <div data-admin-menu hidden>
-      <nav class="members-actions" aria-label="Admin options">
-        <button type="button" class="secondary-button" data-admin-members>Member Management</button>
-        <button type="button" class="secondary-button" data-admin-password>Change Password</button>
+      <nav class="members-toolbar" aria-label="Admin options">
+        <button type="button" class="secondary-button" data-admin-members><span data-members-label>Member Management</span><span class="compact-label">Members</span></button>
+        <button type="button" class="secondary-button" data-admin-password><span class="full-label">Change </span>Password</button>
         <button type="button" class="secondary-button" data-admin-logout>Sign out</button>
       </nav>
       <section data-member-list hidden>
@@ -39,7 +39,6 @@
         <ul class="members-list" data-member-rows></ul>
       </section>
       <section data-member-detail hidden>
-        <button type="button" class="secondary-button" data-admin-members>Back to Members</button>
         <h3 data-member-heading tabindex="-1">Member Details</h3>
         <section data-member-terms hidden>
           <h4>Membership Dues</h4>
@@ -60,9 +59,11 @@
           <h4>Detailed Activity</h4>
           <ul class="members-list" data-member-history></ul>
           <label>Activity Notes <textarea name="activity_notes" maxlength="10000" rows="4"></textarea></label>
-          <button class="primary-button">Save Member</button>
+          <div class="members-toolbar">
+            <button class="primary-button">Save Member</button>
+            <button type="button" class="secondary-button" data-delete-member hidden>Delete Member</button>
+          </div>
         </form>
-        <button type="button" class="secondary-button" data-delete-member hidden>Delete Member</button>
       </section>
       <form data-admin-pin-form hidden>
         <h3>Change Password</h3>
@@ -92,6 +93,7 @@
   let working = false;
 
   function show(pane) {
+    find("members-label").textContent = pane === find("member-detail") ? "Back to Members" : "Member Management";
     for (const panel of panes) panel.hidden = panel !== pane;
   }
 
@@ -285,7 +287,7 @@
   });
   find("member-search").addEventListener("input", renderList);
   termFilter.addEventListener("change", renderList);
-  admin.querySelectorAll("[data-admin-members]").forEach(button => button.addEventListener("click", () => run(button, showMembers)));
+  find("admin-members").addEventListener("click", event => run(event.currentTarget, showMembers));
   find("admin-password").addEventListener("click", () => { if (!working) showPassword(); });
   find("admin-logout").addEventListener("click", event => run(event.currentTarget, async () => {
     try { await request("logout"); } finally { resetSession(); }
