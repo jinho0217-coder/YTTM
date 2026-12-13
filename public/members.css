@@ -29,9 +29,8 @@
 .roster-tools { margin-top: 20px; border-top: 1px solid var(--line); padding: 16px 0; }
 .members-dialog .roster-tools select { width: auto; max-width: 55%; font-size: 14px; background: white; border-color: var(--line); }
 .roster-tools button { color: var(--red); padding-inline: 10px; }
-.dues-filters { display: flex; gap: 20px; border-bottom: 1px solid var(--line); }
-.dues-filters button { padding: 10px 4px; color: var(--muted); font: inherit; font-weight: 600; background: transparent; border: 0; border-bottom: 3px solid transparent; cursor: pointer; }
-.dues-filters button[aria-pressed="true"] { color: var(--red); border-color: currentColor; }
+.roster-heading { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); font-size: 14px; }
+.roster-heading button { padding: 12px 0 12px 8px; color: var(--red); font: inherit; font-weight: 700; background: transparent; border: 0; cursor: pointer; }
 .dues-batch { min-height: 48px; padding: 0 10px; background: #eeeae3; border-radius: 8px; font-size: 13px; }
 .members-dialog .dues-batch label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .dues-batch button { padding: 6px 10px; min-height: 36px; }
@@ -42,7 +41,6 @@
 [data-open-member]:hover strong { text-decoration: underline; }
 [data-open-member] span { color: var(--muted); font-size: 13px; }
 .dues-state { font-size: 13px; color: var(--muted); }
-.dues-state.is-paid { color: #20624c; font-weight: 700; }
 .members-dialog [data-member-list] input[type="checkbox"] { margin: 0; flex: none; }
 @media (max-width: 400px) {
   .dues-batch { padding: 0 5px; font-size: 12px; }
