@@ -42,15 +42,8 @@
       </section>
       <section data-member-detail hidden>
         <h3 data-member-heading tabindex="-1">Member Details</h3>
-        <section data-member-terms hidden>
-          <h4>Membership Dues</h4>
-          <ul class="members-list" data-member-periods></ul>
-          <form class="members-actions" data-term-form>
-            <label>Membership term <select name="term" required></select></label>
-            <button class="secondary-button">Mark as Paid</button>
-          </form>
-        </section>
         <form id="memberProfileForm" data-member-form>
+          <h4>Member Profile</h4>
           <div class="members-fields">
             <label>Name <input name="english_name" maxlength="100" required></label>
             <label>Korean Name <input name="korean_name" maxlength="100"></label>
@@ -58,12 +51,22 @@
             <label>Member Since <input name="joined_on" type="date"></label>
             <label>Pathway Stage <input name="pathway_stage" maxlength="150" placeholder="Pathway name and level"></label>
           </div>
+        </form>
+        <section data-member-terms hidden>
+          <h4>Membership Dues</h4>
+          <form class="members-actions" data-term-form>
+            <label>Membership term <select name="term" required></select></label>
+            <button class="secondary-button">Mark as Paid</button>
+          </form>
+          <ul class="members-list" data-member-periods></ul>
+        </section>
+        <section class="member-activity-panel">
+          <label>Activity Notes <textarea form="memberProfileForm" name="activity_notes" maxlength="10000" rows="2"></textarea></label>
           <details data-member-activity>
             <summary>Detailed Activity</summary>
             <ul class="members-list" data-member-history></ul>
           </details>
-          <label>Activity Notes <textarea name="activity_notes" maxlength="10000" rows="4"></textarea></label>
-        </form>
+        </section>
       </section>
       <form data-admin-pin-form hidden>
         <h3>Change Password</h3>
@@ -256,11 +259,7 @@
     find("member-heading").textContent = member ? member.english_name : "Add Member";
     find("member-terms").hidden = !member;
     find("member-activity").open = false;
-    const terms = [...(member?.yttm_member_terms || [])].sort((left, right) => right.starts_on.localeCompare(left.starts_on));
-    find("member-periods").innerHTML = terms.length ? terms.map(term => `
-      <li><span>${escapeHtml(termLabel(term))}</span>
-      <button type="button" class="secondary-button" data-remove-term data-start="${escapeHtml(term.starts_on)}" data-end="${escapeHtml(term.ends_on)}">Remove</button></li>`
-    ).join("") : "<li>No dues recorded.</li>";
+    renderDues();
     renderActivity();
     show(find("member-detail"));
     if (member) {
@@ -269,6 +268,14 @@
     } else {
       memberForm.elements.english_name.focus();
     }
+  }
+
+  function renderDues() {
+    const terms = [...(member?.yttm_member_terms || [])].sort((left, right) => right.starts_on.localeCompare(left.starts_on));
+    find("member-periods").innerHTML = terms.length ? terms.map(term => `
+      <li><strong>${escapeHtml(termLabel(term))}</strong><span>Paid</span>
+      <button type="button" class="secondary-button" data-remove-term data-start="${escapeHtml(term.starts_on)}" data-end="${escapeHtml(term.ends_on)}">Remove</button></li>`
+    ).join("") : "<li>No dues recorded.</li>";
   }
 
   function showPassword() {
@@ -350,7 +357,9 @@
     void run(button, async () => {
       await request("removeTerm", { id: member.id, starts_on: button.dataset.start, ends_on: button.dataset.end });
       clearSuggestions();
-      await showMember(member.id);
+      member.yttm_member_terms = member.yttm_member_terms.filter(term =>
+        term.starts_on !== button.dataset.start || term.ends_on !== button.dataset.end);
+      renderDues();
       status.textContent = "Payment removed.";
     });
   });
@@ -397,7 +406,8 @@
       await request("addTerm", { ...termDates(term), id: member.id });
       termFilter.value = term;
       clearSuggestions();
-      await showMember(member.id);
+      member.yttm_member_terms.push(termDates(term));
+      renderDues();
       status.textContent = term + " marked as paid.";
     });
   });
