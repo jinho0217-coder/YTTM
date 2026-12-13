@@ -94,6 +94,17 @@ test("Member Since follows the earliest remaining paid start", async () => {
   assert.equal(await read(), null);
 });
 
+test("membership review counts require an active admin session", async () => {
+  const handle = service(url => {
+    if (url.pathname.endsWith("/yttm_member_admin_sessions")) return [{}];
+    assert.ok(url.pathname.endsWith("/rpc/yttm_term_review"));
+    return { term: "2027 H1", active: 18, pending: 3 };
+  });
+  assert.equal((await handle("termReview")).status, 401);
+  const review = await handle("termReview", {}, "a".repeat(72));
+  assert.equal((await review.json()).pending, 3);
+});
+
 test("private member operations require a live session", async () => {
   const handle = service(url => {
     assert.ok(url.pathname.endsWith("/yttm_member_admin_sessions"));

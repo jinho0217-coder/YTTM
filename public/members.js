@@ -24,6 +24,7 @@
         <button type="button" class="secondary-button" data-admin-logout>Sign out</button>
       </nav>
       <section data-member-list hidden>
+        <p data-review-message hidden></p>
         <div class="roster-tools">
           <select aria-label="Dues term" data-member-term></select>
           <button type="button" data-toggle-add aria-expanded="false" class="secondary-button">+ Add members</button>
@@ -133,6 +134,7 @@
   function resetSession() {
     sessionVersion++;
     session = "";
+    refreshReview();
     members = [];
     showPaid = true;
     selectedIds.clear();
@@ -158,6 +160,9 @@
       body: JSON.stringify({ action, ...fields }),
     });
     const result = await response.json();
+    if (response.ok && ["saveMember", "addTerms", "addTerm", "removeTerm", "deleteMember"].includes(action)) {
+      void refreshReview();
+    }
     if (version !== sessionVersion) throw new Error("The Admin session ended.");
     if (response.status === 401 && action !== "login") resetSession();
     if (!response.ok) throw new Error(result.error || "The member service is unavailable.");
@@ -239,6 +244,7 @@
   }
 
   function renderList() {
+    const reviewTerm = currentTerm();
     find("roster-summary").hidden = !showPaid;
     const { starts_on, ends_on } = termDates(termFilter.value);
     const roster = members.map(person => {
@@ -260,7 +266,9 @@
     find("member-rows").innerHTML = results.length ? results.map(({ person, paid, partial }) => `
       <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled hidden" : selectedIds.has(person.id) ? "checked" : ""}>
       <button type="button" class="${paid ? "roster-columns" : ""}" data-open-member="${escapeHtml(person.id)}">
-        <span class="roster-name"><strong>${escapeHtml(person.english_name)}</strong> ${escapeHtml(person.korean_name)}</span>
+        <span class="roster-name"><strong>${escapeHtml(person.english_name)}</strong> ${escapeHtml(person.korean_name)}
+          ${paid && termFilter.value === reviewTerm && !person.education_history?.[reviewTerm] ? '<small class="review-flag">Update</small>' : ""}
+        </span>
         ${paid ? rosterMetrics(person) : ""}
       </button>
       ${!paid && partial ? '<span class="dues-state">Partial</span>' : ""}</li>`
@@ -413,7 +421,56 @@
     if (!session) login.elements.pin.focus();
   }
 
-  document.getElementById("adminSettingsButton").addEventListener("click", openAdmin);
+  const adminButton = document.getElementById("adminSettingsButton");
+  let reviewRequest = 0;
+  async function refreshReview() {
+    const version = ++reviewRequest;
+    const message = find("review-message");
+    if (!session) {
+      message.hidden = true;
+      message.textContent = "";
+      let reviewed = "2026 H2";
+      try { reviewed = localStorage.getItem("yttm-reviewed-term") || reviewed; } catch {}
+      if (reviewed === "pending" || currentTerm() > reviewed) {
+        adminButton.dataset.review = "!";
+        adminButton.title = "Membership term · Sign in to review";
+        adminButton.setAttribute("aria-label", adminButton.title);
+      } else {
+        delete adminButton.dataset.review;
+        adminButton.removeAttribute("title");
+        adminButton.setAttribute("aria-label", "Open administrator settings");
+      }
+      return;
+    }
+    try {
+      const { term, pending, active } = await request("termReview");
+      if (version !== reviewRequest || term !== currentTerm()) return;
+      const needsUpdate = pending > 0 || active === 0;
+      try { localStorage.setItem("yttm-reviewed-term", needsUpdate ? "pending" : term); } catch {}
+      message.hidden = !needsUpdate;
+      if (needsUpdate) {
+        message.textContent = active === 0
+          ? `${term} · Record membership dues to update the active roster.`
+          : `${term} · Review education for ${pending} ${pending === 1 ? "member" : "members"}. Open each marked profile and select Save Member to confirm.`;
+        adminButton.dataset.review = pending ? String(pending) : "!";
+        adminButton.title = message.textContent;
+        adminButton.setAttribute("aria-label", "Admin · " + message.textContent);
+      } else {
+        delete adminButton.dataset.review;
+        adminButton.removeAttribute("title");
+        adminButton.setAttribute("aria-label", "Open administrator settings");
+      }
+    } catch {
+      // Keep the last confirmed status while the member service is offline.
+    }
+  }
+  adminButton.addEventListener("click", () => {
+    openAdmin();
+    void refreshReview();
+  });
+  void refreshReview();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshReview(); });
+  setInterval(() => { if (!document.hidden) void refreshReview(); }, 300000);
   find("admin-close").addEventListener("click", () => admin.close());
   admin.addEventListener("close", () => {
     if (session) void request("logout").catch(() => {});
@@ -542,6 +599,7 @@
     login.reset();
     void run(event.submitter, async () => {
       session = (await request("login", { pin })).token;
+      void refreshReview();
       termFilter.selectedIndex = -1;
       showPaid = true;
       login.hidden = true;

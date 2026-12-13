@@ -6,6 +6,18 @@
 }
 
 .members-dialog [hidden] { display: none !important; }
+#adminSettingsButton[data-review] { position: relative; overflow: visible; }
+#adminSettingsButton[data-review]::after {
+  content: attr(data-review);
+  position: absolute; top: -7px; right: -6px;
+  min-width: 20px; padding: 0 4px; border-radius: 12px;
+  color: #192b35; background: #f4c85b; font: 800 12px/20px system-ui;
+}
+.members-dialog [data-review-message], .members-dialog .review-flag {
+  background: #ffedbb; color: #664300; border-radius: 6px; padding: 4px 7px;
+}
+.members-dialog [data-review-message] { font-size: 14px; padding: 10px 12px; }
+.members-dialog .review-flag { display: inline-block; font-weight: 700; }
 .members-dialog:has([data-member-list]:not([hidden])) { width: min(1100px, calc(100% - 2rem)); }
 .members-dialog .roster-columns { display: grid; grid-template-columns: 1.55fr 1fr 1.15fr 1.45fr 1fr .65fr; align-items: center; gap: 12px; }
 .roster-labels { background: #eeeae3; padding: 12px 10px; font-size: 12px; font-weight: 700; }

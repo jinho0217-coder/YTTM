@@ -94,6 +94,8 @@ Deno.serve(async request => {
     if (!sessions.length) throw new RequestError("Your Admin session has expired. Sign in again.", 401);
 
     switch (input.action) {
+      case "termReview":
+        return reply(await database("rpc/yttm_term_review", "POST", {}));
       case "logout":
         await database(session, "DELETE");
         return reply({ ok: true });
