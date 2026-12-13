@@ -446,6 +446,8 @@
     login.reset();
     void run(event.submitter, async () => {
       session = (await request("login", { pin })).token;
+      termFilter.selectedIndex = -1;
+      showPaid = true;
       login.hidden = true;
       find("admin-menu").hidden = false;
       await showMembers();
