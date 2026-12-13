@@ -102,6 +102,11 @@ Deno.serve(async request => {
         if (!rows.length) throw new RequestError("Member not found.", 404);
         return reply({ member: rows[0] });
       }
+      case "deleteMember": {
+        const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=id`, "DELETE", undefined, "return=representation");
+        if (!rows.length) throw new RequestError("Member not found.", 404);
+        return reply({ ok: true });
+      }
       case "saveMember": {
         const fields = {
           english_name: text(input.english_name, 100, true),

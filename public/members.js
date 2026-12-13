@@ -24,10 +24,17 @@
       <section data-member-list hidden>
         <h3>Member Management</h3>
         <div class="members-actions">
-          <label>Membership active on <input type="date" data-member-date required></label>
+          <label>Membership term <select data-member-term></select></label>
           <label>Search members <input type="search" data-member-search></label>
-          <button type="button" class="secondary-button" data-member-add>Add Member</button>
+          <button type="button" class="secondary-button" data-member-add>Add with details</button>
         </div>
+        <form data-quick-add>
+          <label>Member names
+            <textarea data-names rows="3" required placeholder="Type or paste one name per line"></textarea>
+          </label>
+          <small>Select a saved name below to add details later. Existing names are skipped.</small>
+          <button class="primary-button">Add members</button>
+        </form>
         <p data-paid-count></p>
         <ul class="members-list" data-member-rows></ul>
       </section>
@@ -35,12 +42,11 @@
         <button type="button" class="secondary-button" data-admin-members>Back to Members</button>
         <h3 data-member-heading tabindex="-1">Member Details</h3>
         <section data-member-terms hidden>
-          <h4>Paid Membership Periods</h4>
+          <h4>Membership Dues</h4>
           <ul class="members-list" data-member-periods></ul>
           <form class="members-actions" data-term-form>
-            <label>Start Date <input name="starts_on" type="date" required></label>
-            <label>End Date <input name="ends_on" type="date" required></label>
-            <button class="secondary-button">Record Paid Period</button>
+            <label>Membership term <select name="term" required></select></label>
+            <button class="secondary-button">Mark as Paid</button>
           </form>
         </section>
         <form data-member-form>
@@ -56,6 +62,7 @@
           <label>Activity Notes <textarea name="activity_notes" maxlength="10000" rows="4"></textarea></label>
           <button class="primary-button">Save Member</button>
         </form>
+        <button type="button" class="secondary-button" data-delete-member hidden>Delete Member</button>
       </section>
       <form data-admin-pin-form hidden>
         <h3>Change Password</h3>
@@ -72,9 +79,10 @@
   const status = find("admin-status");
   const login = find("admin-login");
   const memberForm = find("member-form");
+  const names = find("names");
   const termForm = find("term-form");
   const pinForm = find("admin-pin-form");
-  const dateInput = find("member-date");
+  const termFilter = find("member-term");
   const panes = [find("member-list"), find("member-detail"), pinForm];
   const formValues = form => Object.fromEntries(new FormData(form));
   let session = "";
@@ -91,6 +99,8 @@
     sessionVersion++;
     session = "";
     members = [];
+    names.value = "";
+    names.readOnly = false;
     member = null;
     for (const key of ["member-rows", "member-history", "member-periods"]) find(key).replaceChildren();
     memberForm.reset();
@@ -132,30 +142,72 @@
     }
   }
 
-  function activeTerms(person, on) {
-    return on ? person.yttm_member_terms.filter(term => term.starts_on <= on && term.ends_on >= on) : [];
+  function termDates(value) {
+    const [year, half] = value.split(" ");
+    return half === "H1"
+      ? { starts_on: year + "-01-01", ends_on: year + "-06-30" }
+      : { starts_on: year + "-07-01", ends_on: year + "-12-31" };
+  }
+
+  function termLabel(term) {
+    const year = term.starts_on.slice(0, 4);
+    const label = year + (term.starts_on.slice(5, 7) <= "06" ? " H1" : " H2");
+    const dates = termDates(label);
+    return dates.starts_on === term.starts_on && dates.ends_on === term.ends_on
+      ? label : `Legacy payment: ${term.starts_on} to ${term.ends_on}`;
+  }
+
+  function populateTerms() {
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+    const year = Number(today.slice(0, 4));
+    const selected = termFilter.value || year + (today.slice(5, 7) <= "06" ? " H1" : " H2");
+    let first = year - 5;
+    let last = year + 5;
+    for (const person of members) {
+      for (const term of person.yttm_member_terms) {
+        first = Math.min(first, Number(term.starts_on.slice(0, 4)));
+        last = Math.max(last, Number(term.ends_on.slice(0, 4)));
+      }
+    }
+    termFilter.replaceChildren();
+    for (let y = last; y >= first; y--) {
+      termFilter.add(new Option(y + " H2 (Jul–Dec)", y + " H2"));
+      termFilter.add(new Option(y + " H1 (Jan–Jun)", y + " H1"));
+    }
+    termFilter.value = selected;
+    termForm.elements.term.innerHTML = termFilter.innerHTML;
   }
 
   function renderList() {
     const query = find("member-search").value.trim().toLocaleLowerCase();
-    const on = dateInput.value;
-    const roster = members.map(person => ({ person, terms: activeTerms(person, on) }));
-    const paidCount = roster.filter(({ terms }) => terms.length).length;
-    find("paid-count").textContent = on ? `${paidCount} paid ${paidCount === 1 ? "member" : "members"} on ${on}` : "Choose a date to check paid membership.";
+    const { starts_on, ends_on } = termDates(termFilter.value);
+    const roster = members.map(person => {
+      const terms = person.yttm_member_terms.filter(term => term.starts_on <= ends_on && term.ends_on >= starts_on);
+      let covered = "";
+      for (const term of terms.sort((a, b) => a.starts_on.localeCompare(b.starts_on))) {
+        const next = covered ? new Date(Date.parse(covered) + 86400000).toISOString().slice(0, 10) : starts_on;
+        if (term.starts_on > next) break;
+        if (term.ends_on > covered) covered = term.ends_on;
+        if (covered >= ends_on) break;
+      }
+      return { person, paid: covered >= ends_on, partial: terms.length > 0 };
+    });
+    const paidCount = roster.filter(row => row.paid).length;
+    find("paid-count").textContent = `${paidCount} paid ${paidCount === 1 ? "member" : "members"} for ${termFilter.value}`;
     const results = roster.filter(({ person }) =>
       [person.english_name, person.korean_name].some(name => name.toLocaleLowerCase().includes(query))
-    ).sort((left, right) => Number(Boolean(right.terms.length)) - Number(Boolean(left.terms.length)) ||
+    ).sort((left, right) => Number(right.paid) - Number(left.paid) ||
       left.person.english_name.localeCompare(right.person.english_name));
-    find("member-rows").innerHTML = results.length ? results.map(({ person, terms }) => `
+    find("member-rows").innerHTML = results.length ? results.map(({ person, paid, partial }) => `
       <li><button type="button" class="secondary-button" data-open-member="${escapeHtml(person.id)}">${escapeHtml(person.english_name)}</button>
-      <span>${escapeHtml(person.korean_name)}</span><span>${on ? (terms.length ? "Paid" : "No paid period") : ""}</span>
-      ${terms.map(term => `<span>${escapeHtml(term.starts_on)} to ${escapeHtml(term.ends_on)}</span>`).join("")}</li>`
+      <span>${escapeHtml(person.korean_name)}</span><span>${paid ? "Paid" : partial ? "Partial coverage" : "Unpaid"}</span></li>`
     ).join("") : '<li>No members found.</li>';
   }
 
   async function showMembers() {
     const result = await request("list");
     members = result.members;
+    populateTerms();
     renderList();
     show(find("member-list"));
   }
@@ -189,6 +241,7 @@
     member = id ? (await request("member", { id })).member : null;
     memberForm.reset();
     termForm.reset();
+    termForm.elements.term.value = termFilter.value;
     if (member) {
       for (const field of memberForm.elements) {
         if (field.name) field.value = member[field.name] ?? "";
@@ -196,11 +249,12 @@
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
     find("member-terms").hidden = !member;
+    find("delete-member").hidden = !member;
     const terms = [...(member?.yttm_member_terms || [])].sort((left, right) => right.starts_on.localeCompare(left.starts_on));
     find("member-periods").innerHTML = terms.length ? terms.map(term => `
-      <li><span>${escapeHtml(term.starts_on)} to ${escapeHtml(term.ends_on)}</span>
+      <li><span>${escapeHtml(termLabel(term))}</span>
       <button type="button" class="secondary-button" data-remove-term data-start="${escapeHtml(term.starts_on)}" data-end="${escapeHtml(term.ends_on)}">Remove</button></li>`
-    ).join("") : "<li>No paid periods recorded.</li>";
+    ).join("") : "<li>No dues recorded.</li>";
     renderActivity();
     show(find("member-detail"));
     if (member) {
@@ -223,7 +277,6 @@
     if (!session) login.elements.pin.focus();
   }
 
-  dateInput.value = sheetDateValue(new Date());
   document.getElementById("adminSettingsButton").addEventListener("click", openAdmin);
   find("admin-close").addEventListener("click", () => admin.close());
   admin.addEventListener("close", () => {
@@ -231,25 +284,68 @@
     resetSession();
   });
   find("member-search").addEventListener("input", renderList);
-  dateInput.addEventListener("change", renderList);
+  termFilter.addEventListener("change", renderList);
   admin.querySelectorAll("[data-admin-members]").forEach(button => button.addEventListener("click", () => run(button, showMembers)));
   find("admin-password").addEventListener("click", () => { if (!working) showPassword(); });
   find("admin-logout").addEventListener("click", event => run(event.currentTarget, async () => {
     try { await request("logout"); } finally { resetSession(); }
   }));
   find("member-add").addEventListener("click", event => run(event.currentTarget, () => showMember()));
+  find("quick-add").addEventListener("submit", event => {
+    event.preventDefault();
+    void run(event.submitter, async () => {
+      const lines = names.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (!lines.length || lines.some(name => name.length > 100)) {
+        throw new Error("Enter one name per line, up to 100 characters each.");
+      }
+      names.readOnly = true;
+      let added = 0;
+      try {
+        await showMembers();
+        const known = new Set(members.map(person => person.english_name.trim().toLowerCase()));
+        const remaining = lines.filter(name => {
+          const key = name.toLowerCase();
+          if (known.has(key)) return false;
+          known.add(key);
+          return true;
+        });
+        const total = remaining.length;
+        names.value = remaining.join("\n");
+        find("member-search").value = "";
+        renderList();
+        while (remaining.length) {
+          status.textContent = `Adding ${added + 1} of ${total}…`;
+          const english_name = remaining[0];
+          const { id } = await request("saveMember", {
+            english_name, korean_name: "", phone: "", joined_on: "", pathway_stage: "", activity_notes: "",
+          });
+          members.push({ id, english_name, korean_name: "", yttm_member_terms: [] });
+          remaining.shift();
+          names.value = remaining.join("\n");
+          added++;
+        }
+        status.textContent = `Added ${added}. Skipped ${lines.length - total} duplicate names.`;
+        names.focus();
+      } catch (error) {
+        throw new Error(`Added ${added}. ${error.message}`);
+      } finally {
+        names.readOnly = false;
+        if (session) renderList();
+      }
+    });
+  });
   find("member-rows").addEventListener("click", event => {
     const button = event.target.closest("[data-open-member]");
     if (button) void run(button, () => showMember(button.dataset.openMember));
   });
   find("member-periods").addEventListener("click", event => {
     const button = event.target.closest("[data-remove-term]");
-    if (!button || working || !window.confirm("Remove this paid membership period?")) return;
+    if (!button || working || !window.confirm("Remove this dues payment?")) return;
     void run(button, async () => {
       await request("removeTerm", { id: member.id, starts_on: button.dataset.start, ends_on: button.dataset.end });
       clearSuggestions();
       await showMember(member.id);
-      status.textContent = "Paid period removed.";
+      status.textContent = "Payment removed.";
     });
   });
   login.addEventListener("submit", event => {
@@ -261,6 +357,22 @@
       login.hidden = true;
       find("admin-menu").hidden = false;
       await showMembers();
+    });
+  });
+  find("delete-member").addEventListener("click", event => {
+    if (working || !member) return;
+    const { id, english_name, korean_name } = member;
+    const name = [english_name, korean_name].filter(Boolean).join(" · ");
+    if (!window.confirm(`Delete ${name}? This permanently removes the profile, activity notes and all paid membership periods. This cannot be undone.`)) return;
+    void run(event.currentTarget, async () => {
+      await request("deleteMember", { id });
+      members = members.filter(person => person.id !== id);
+      member = null;
+      clearSuggestions();
+      renderList();
+      show(find("member-list"));
+      admin.scrollTop = 0;
+      status.textContent = `${name} deleted.`;
     });
   });
   memberForm.addEventListener("submit", event => {
@@ -275,10 +387,12 @@
   termForm.addEventListener("submit", event => {
     event.preventDefault();
     void run(event.submitter, async () => {
-      await request("addTerm", { ...formValues(termForm), id: member.id });
+      const term = termForm.elements.term.value;
+      await request("addTerm", { ...termDates(term), id: member.id });
+      termFilter.value = term;
       clearSuggestions();
       await showMember(member.id);
-      status.textContent = "Paid period recorded.";
+      status.textContent = term + " marked as paid.";
     });
   });
   pinForm.addEventListener("submit", event => {

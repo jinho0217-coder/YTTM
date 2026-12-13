@@ -41,6 +41,23 @@ test("public lookup checks both inclusive term boundaries and returns only uniqu
   assert.equal((await handle(null, { date: "2026-02-30" })).status, 400);
 });
 
+test("member deletion requires an admin session and targets one validated ID", async () => {
+  let deletes = 0;
+  const handle = service((url, init) => {
+    if (url.pathname.endsWith("/yttm_member_admin_sessions")) return [{}];
+    assert.equal(init.method, "DELETE");
+    assert.equal(url.pathname, "/rest/v1/yttm_members");
+    assert.equal(url.searchParams.get("id"), "eq." + memberId);
+    return ++deletes === 1 ? [{ id: memberId }] : [];
+  });
+  const token = "a".repeat(72);
+  assert.equal((await handle("deleteMember", { id: memberId })).status, 401);
+  assert.equal((await handle("deleteMember", { id: "*" }, token)).status, 400);
+  assert.equal((await handle("deleteMember", { id: memberId }, token)).status, 200);
+  assert.equal((await handle("deleteMember", { id: memberId }, token)).status, 404);
+  assert.equal(deletes, 2);
+});
+
 test("private member operations require a live session", async () => {
   const handle = service(url => {
     assert.ok(url.pathname.endsWith("/yttm_member_admin_sessions"));
