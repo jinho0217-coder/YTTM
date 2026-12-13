@@ -98,11 +98,12 @@ Deno.serve(async request => {
         await database(session, "DELETE");
         return reply({ ok: true });
       case "list":
-        return reply({ members: await database("yttm_members?select=id,english_name,korean_name,yttm_member_terms(starts_on,ends_on)&order=english_name.asc") });
+        return reply({ members: await database("yttm_members?select=id,english_name,korean_name,education_history,speech_dates:yttm_speech_dates,yttm_member_terms(starts_on,ends_on)&order=english_name.asc") });
       case "member": {
-        const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=*,last_speech:yttm_last_speech,yttm_member_terms(starts_on,ends_on)`);
+        const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=*,speech_dates:yttm_speech_dates,yttm_member_terms(starts_on,ends_on)`);
         if (!rows.length) throw new RequestError("Member not found.", 404);
         const member = rows[0];
+        member.last_speech = member.speech_dates?.[0] ?? null;
         member.joined_on = member.yttm_member_terms.map(term => term.starts_on).sort()[0] ?? null;
         return reply({ member });
       }

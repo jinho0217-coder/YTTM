@@ -6,6 +6,22 @@
 }
 
 .members-dialog [hidden] { display: none !important; }
+.members-dialog:has([data-member-list]:not([hidden])) { width: min(1100px, calc(100% - 2rem)); }
+.period-controls, .members-dialog .period-controls label { display: flex; align-items: center; gap: 8px; }
+.period-controls { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; font-size: 13px; }
+.members-dialog .period-controls select { width: auto; }
+.members-dialog .roster-columns { display: grid; grid-template-columns: 1.55fr 1fr 1.15fr 1.45fr 1fr .65fr; align-items: center; gap: 12px; }
+.roster-labels { background: #eeeae3; padding: 12px 10px; font-size: 12px; font-weight: 700; }
+.members-dialog .roster-name strong { display: block; color: var(--ink); font-size: 15px; }
+.members-dialog .roster-value { color: var(--ink); }
+.roster-columns > :last-child { text-align: center; }
+@media (max-width: 740px) {
+  .members-dialog .roster-labels { display: none; }
+  .members-dialog .roster-columns[data-open-member] { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  .roster-columns .roster-name, .roster-columns [data-label="Completed Learning"] { grid-column: 1 / -1; }
+  .roster-columns .roster-value { text-align: left; }
+  .roster-value::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
+}
 .members-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .members-heading h2 { margin: 0 0 .6rem; }
 .members-dialog .admin-pin-field { padding: 0; }
