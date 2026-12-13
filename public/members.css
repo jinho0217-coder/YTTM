@@ -7,9 +7,6 @@
 
 .members-dialog [hidden] { display: none !important; }
 .members-dialog:has([data-member-list]:not([hidden])) { width: min(1100px, calc(100% - 2rem)); }
-.period-controls, .members-dialog .period-controls label { display: flex; align-items: center; gap: 8px; }
-.period-controls { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; font-size: 13px; }
-.members-dialog .period-controls select { width: auto; }
 .members-dialog .roster-columns { display: grid; grid-template-columns: 1.55fr 1fr 1.15fr 1.45fr 1fr .65fr; align-items: center; gap: 12px; }
 .roster-labels { background: #eeeae3; padding: 12px 10px; font-size: 12px; font-weight: 700; }
 .members-dialog .roster-name strong { display: block; color: var(--ink); font-size: 15px; }
@@ -71,7 +68,6 @@
 .members-dialog [data-member-activity] summary { cursor: pointer; font-weight: 700; padding: .5rem 0; }
 .members-dialog [data-progress] { padding: 10px 12px; background: #f1f5f7; border-radius: 8px; font-size: 14px; }
 [data-progress] summary { cursor: pointer; font-weight: 700; }
-.members-dialog [data-progress] select { width: auto; margin-top: 12px; }
 [data-comparison] dl { margin: 0; }
 [data-comparison] dl div { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 0; border-top: 1px solid #cddce3; }
 [data-comparison] dt { color: var(--muted); }

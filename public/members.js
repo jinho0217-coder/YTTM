@@ -41,10 +41,6 @@
           <button type="button" class="primary-button" data-pay-selected hidden>Mark as Paid</button>
         </div>
         <div data-roster-summary>
-          <div class="period-controls">
-            <label>Education <select data-roster-quarter></select></label>
-            <strong data-speech-period></strong>
-          </div>
           <div class="roster-columns roster-labels">
             <span>Member</span><span>Current Credential</span><span>Highest Achievement</span>
             <span>Completed Learning</span><span>Last Speech</span><span>Speech Count</span>
@@ -84,8 +80,7 @@
           </div>
           <ul class="members-list" data-member-periods></ul>
           <details data-progress>
-            <summary data-progress-title>Quarterly progress</summary>
-            <select data-quarter aria-label="Compare quarter"></select>
+            <summary data-progress-title>Membership progress</summary>
             <div data-comparison></div>
           </details>
         </section>
@@ -200,10 +195,14 @@
       ? label : `Legacy payment: ${term.starts_on} to ${term.ends_on}`;
   }
 
-  function populateTerms() {
+  function currentTerm() {
     const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
-    const year = Number(today.slice(0, 4));
-    const selected = termFilter.value || year + (today.slice(5, 7) <= "06" ? " H1" : " H2");
+    return today.slice(0, 4) + (today.slice(5, 7) <= "06" ? " H1" : " H2");
+  }
+
+  function populateTerms() {
+    const year = Number(currentTerm().slice(0, 4));
+    const selected = termFilter.value || currentTerm();
     let first = year - 5;
     let last = year + 5;
     for (const person of members) {
@@ -221,11 +220,17 @@
     termForm.elements.term.innerHTML = termFilter.innerHTML;
   }
 
+  function termEducation(person, term) {
+    if (term > currentTerm()) return null;
+    const history = person?.education_history || {};
+    const key = Object.keys(history).sort().filter(item => item <= term).at(-1);
+    if (!key) return null;
+    const { baseline, latest } = history[key];
+    return { baseline: key === term ? baseline : latest, latest };
+  }
+
   function rosterMetrics(person) {
-    const select = find("roster-quarter");
-    const history = person.education_history || {};
-    const key = Object.keys(history).sort().filter(item => item <= select.value).at(-1);
-    const education = select.value <= select.dataset.current ? history[key]?.latest : null;
+    const education = termEducation(person, termFilter.value)?.latest;
     const dates = termSpeeches(person, termFilter.value);
     const metrics = educationFields.map(([field, label]) => [label, education?.[field] || "—"]);
     metrics.push(["Last Speech", dates[0] || "—"], ["Speech Count", String(dates.length)]);
@@ -234,13 +239,7 @@
   }
 
   function renderList() {
-    const quarter = find("roster-quarter");
-    if (quarter.dataset.term !== termFilter.value) {
-      populateQuarters(quarter, termFilter.value);
-      quarter.dataset.term = termFilter.value;
-    }
     find("roster-summary").hidden = !showPaid;
-    find("speech-period").textContent = "Speeches · " + termFilter.value;
     const { starts_on, ends_on } = termDates(termFilter.value);
     const roster = members.map(person => {
       const terms = person.yttm_member_terms.filter(term => term.starts_on <= ends_on && term.ends_on >= starts_on);
@@ -322,16 +321,24 @@
     ["completed_learning", "Completed Learning"],
   ];
 
-  function renderComparison() {
-    const quarter = find("quarter").value;
-    const history = member?.education_history || {};
-    const key = Object.keys(history).sort().filter(item => item <= quarter).at(-1);
-    if (!key || quarter > find("quarter").dataset.current) {
+  function renderTermProgress() {
+    const term = termForm.elements.term.value;
+    find("education-heading").textContent = "Education · " + term;
+    find("progress-title").textContent = "Education progress · " + term;
+    const record = termEducation(member, term);
+    const editable = term === currentTerm();
+    for (const [key] of educationFields) {
+      const input = memberForm.elements[key];
+      if (!input.disabled) input.dataset.draft = input.value;
+      input.disabled = !editable;
+      input.value = editable ? input.dataset.draft : record?.latest[key] || "";
+      input.placeholder = editable ? "" : "—";
+    }
+    if (!record) {
       find("comparison").textContent = "No record";
       return;
     }
-    const { latest, baseline } = history[key];
-    const start = key === quarter ? baseline : latest;
+    const { latest, baseline: start } = record;
     const changes = educationFields.filter(([field]) => start[field] !== latest[field]).length;
     const rows = educationFields.map(([field, label]) => {
       const before = escapeHtml(start[field] || "—");
@@ -341,32 +348,6 @@
     find("comparison").innerHTML = `<p>${changes} of 3 fields changed</p><dl>${rows.join("")}</dl>`;
   }
 
-  function populateQuarters(select, term) {
-    const [year, month] = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" })
-      .format(new Date()).split("-").map(Number);
-    const current = year * 4 + Math.floor((month - 1) / 3);
-    const label = index => Math.floor(index / 4) + " Q" + (index % 4 + 1);
-    select.replaceChildren();
-    select.dataset.current = label(current).replace(" ", "-");
-    const [termYear, half] = term.split(" ");
-    const start = Number(termYear) * 4 + (half === "H1" ? 0 : 2);
-    for (let i = start; i <= start + 1; i++) {
-      select.add(new Option(label(i), label(i).replace(" ", "-")));
-    }
-    select.selectedIndex = current > start ? 1 : 0;
-  }
-  find("roster-quarter").addEventListener("change", renderList);
-
-  function renderQuarterlyProgress() {
-    const select = find("quarter");
-    populateQuarters(select, termForm.elements.term.value);
-    find("education-heading").textContent = "Education · " + select.dataset.current.replace("-", " ");
-    find("progress-title").textContent = "Quarterly progress · " + termForm.elements.term.value;
-    find("comparison").replaceChildren();
-    find("progress").hidden = !Object.keys(member?.education_history || {}).length;
-    renderComparison();
-  }
-  find("quarter").addEventListener("change", renderComparison);
   function termSpeeches(person, term) {
     const { starts_on, ends_on } = termDates(term);
     return (person?.speech_dates || []).filter(date =>
@@ -379,7 +360,7 @@
     find("speech-count").value = String(dates.length);
   }
   termForm.elements.term.addEventListener("change", () => {
-    renderQuarterlyProgress();
+    renderTermProgress();
     renderTermSpeeches();
   });
 
@@ -388,6 +369,7 @@
     memberForm.reset();
     termForm.reset();
     termForm.elements.term.value = termFilter.value;
+    for (const [key] of educationFields) memberForm.elements[key].disabled = false;
     if (member) {
       for (const field of memberForm.elements) {
         if (field.name) field.value = member[field.name] ?? "";
@@ -395,7 +377,7 @@
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
     find("progress").open = false;
-    renderQuarterlyProgress();
+    renderTermProgress();
     find("member-terms").hidden = !member;
     find("member-activity").open = false;
     renderDues();
