@@ -15,7 +15,6 @@
 [data-officer-list] li { display: grid; grid-template-columns: 145px 110px 1fr; gap: 6px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 [data-officer-list] button { text-align: left; background: none; border: none; padding: 5px 0; color: var(--red); font-weight: 700; cursor: pointer; }
 [data-officer-list] span { color: var(--muted); }
-.officer-role { display: block; color: var(--red); font-size: 12px; font-weight: 700; }
 @media (max-width: 620px) {
   [data-officer-list] li { grid-template-columns: 1fr 1fr; }
   [data-officer-list] span { grid-column: 1 / -1; }
@@ -33,15 +32,16 @@
 .members-dialog [data-review-message] { font-size: 14px; padding: 10px 12px; }
 .members-dialog .review-flag { display: inline-block; font-weight: 700; }
 .members-dialog:has([data-member-list]:not([hidden])) { width: min(1100px, calc(100% - 2rem)); }
-.members-dialog .roster-columns { display: grid; grid-template-columns: 1.55fr 1fr 1.15fr 1.45fr 1fr .65fr; align-items: center; gap: 12px; }
+.members-dialog .roster-columns { display: grid; grid-template-columns: 1.55fr 1.05fr 1fr 1.15fr 1.45fr 1fr .65fr; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 .roster-labels { background: #eeeae3; padding: 12px 10px; font-size: 12px; font-weight: 700; }
 .members-dialog .roster-name strong { display: block; color: var(--ink); font-size: 15px; }
 .members-dialog .roster-value { color: var(--ink); }
+.members-dialog .roster-columns .roster-value:nth-child(2) { color: var(--red); font-weight: 700; }
 .roster-columns > :last-child { text-align: center; }
 @media (max-width: 740px) {
   .members-dialog .roster-labels { display: none; }
   .members-dialog .roster-columns[data-open-member] { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
-  .roster-columns .roster-name, .roster-columns [data-label="Completed Learning"] { grid-column: 1 / -1; }
+  .roster-columns .roster-value:nth-child(2), .roster-columns [data-label="Completed Learning"] { grid-column: 1 / -1; }
   .roster-columns .roster-value { text-align: left; }
   .roster-value::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
 }

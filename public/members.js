@@ -56,7 +56,7 @@
         </div>
         <div data-roster-summary>
           <div class="roster-columns roster-labels">
-            <span>Member</span><span>Current Credential</span><span>Highest Achievement</span>
+            <span>Member</span><span data-position-heading></span><span>Current Credential</span><span>Highest Achievement</span>
             <span>Completed Learning</span><span>Last Speech</span><span>Speech Count</span>
           </div>
         </div>
@@ -304,6 +304,8 @@
     const education = termEducation(person, termFilter.value)?.latest;
     const dates = termSpeeches(person, termFilter.value);
     const metrics = educationFields.map(([field, label]) => [label, education?.[field] || "—"]);
+    const positions = officers.filter(row => row.term_year === officerYear() && row.member_id === person.id);
+    metrics.unshift([find("position-heading").textContent, positions.map(row => row.position).join(", ") || "—"]);
     metrics.push(["Last Speech", dates[0] || "—"], ["Speech Count", String(dates.length)]);
     return metrics.map(([label, value]) =>
       `<span class="roster-value" data-label="${label}">${escapeHtml(value)}</span>`).join("");
@@ -323,6 +325,7 @@
 
   function renderOfficers() {
     const year = officerYear();
+    find("position-heading").textContent = `Position · ${year}`;
     find("officer-title").textContent = `Club officers · ${year} (Jan–Dec)`;
     const select = officerForm.elements.member_id;
     select.replaceChildren(new Option("Unassigned", ""));
@@ -385,8 +388,6 @@
       <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled hidden" : selectedIds.has(person.id) ? "checked" : ""}>
       <button type="button" class="${paid ? "roster-columns" : ""}" data-open-member="${escapeHtml(person.id)}">
         <span class="roster-name"><strong>${escapeHtml(person.english_name)}</strong> ${escapeHtml(person.korean_name)}
-          ${officers.filter(row => row.term_year === officerYear() && row.member_id === person.id)
-            .map(row => `<small class="officer-role">${escapeHtml(row.position)}</small>`).join("")}
           ${paid && termFilter.value === reviewTerm && !person.education_history?.[reviewTerm] ? '<small class="review-flag">Update</small>' : ""}
         </span>
         ${paid ? rosterMetrics(person) : ""}
