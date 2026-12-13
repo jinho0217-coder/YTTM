@@ -32,9 +32,12 @@
           <textarea aria-label="Member names" data-names rows="3" required placeholder="Type or paste one name per line"></textarea>
           <button class="primary-button">Add members</button>
         </form>
-        <div class="dues-batch">
+        <div class="dues-filters" role="group" aria-label="Payment status">
+          <button type="button" data-paid-filter></button>
+          <button type="button" data-unpaid-filter></button>
+        </div>
+        <div class="dues-batch" data-batch>
           <label><input type="checkbox" data-check-visible> Select unpaid</label>
-          <span data-paid-count></span>
           <button type="button" class="primary-button" data-pay-selected hidden>Mark as Paid</button>
         </div>
         <ul class="members-list" data-member-rows></ul>
@@ -91,6 +94,7 @@
   let session = "";
   let members = [];
   const selectedIds = new Set();
+  let showPaid = true;
   let member = null;
   let sessionVersion = 0;
   let working = false;
@@ -108,6 +112,7 @@
     sessionVersion++;
     session = "";
     members = [];
+    showPaid = true;
     selectedIds.clear();
     names.value = "";
     toggleAdd(false);
@@ -203,16 +208,20 @@
       return { person, paid: covered >= ends_on, partial: terms.length > 0 };
     });
     const paidCount = roster.filter(row => row.paid).length;
-    find("paid-count").textContent = `${paidCount} of ${members.length} paid`;
-    const results = roster.sort((left, right) => Number(right.paid) - Number(left.paid) ||
+    find("paid-filter").textContent = `Paid (${paidCount})`;
+    find("unpaid-filter").textContent = `Unpaid (${members.length - paidCount})`;
+    find("paid-filter").setAttribute("aria-pressed", String(showPaid));
+    find("unpaid-filter").setAttribute("aria-pressed", String(!showPaid));
+    const results = roster.filter(row => row.paid === showPaid).sort((left, right) =>
       left.person.english_name.localeCompare(right.person.english_name));
+    find("batch").hidden = showPaid || !results.length;
     find("member-rows").innerHTML = results.length ? results.map(({ person, paid, partial }) => `
-      <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled" : selectedIds.has(person.id) ? "checked" : ""}>
+      <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled hidden" : selectedIds.has(person.id) ? "checked" : ""}>
       <button type="button" data-open-member="${escapeHtml(person.id)}">
         <strong>${escapeHtml(person.english_name)}</strong><span>${escapeHtml(person.korean_name)}</span>
       </button>
       <span class="dues-state ${paid ? "is-paid" : ""}">${paid ? "Paid" : partial ? "Partial" : "Unpaid"}</span></li>`
-    ).join("") : '<li>No members found.</li>';
+    ).join("") : `<li>No ${showPaid ? "paid" : "unpaid"} members for ${escapeHtml(termFilter.value)}.</li>`;
     updatePaymentSelection();
   }
 
@@ -226,7 +235,6 @@
     const pay = find("pay-selected");
     pay.disabled = !selectedIds.size;
     pay.hidden = !selectedIds.size;
-    find("paid-count").hidden = !!selectedIds.size;
     pay.textContent = `Mark as Paid (${selectedIds.size})`;
   }
 
@@ -314,10 +322,15 @@
     if (session) void request("logout").catch(() => {});
     resetSession();
   });
-  termFilter.addEventListener("change", () => {
+  function filterRoster(paid) {
+    showPaid = paid;
+    status.textContent = "";
     selectedIds.clear();
     renderList();
-  });
+  }
+  termFilter.addEventListener("change", () => filterRoster(showPaid));
+  find("paid-filter").addEventListener("click", () => { if (!showPaid) filterRoster(true); });
+  find("unpaid-filter").addEventListener("click", () => { if (showPaid) filterRoster(false); });
   find("member-rows").addEventListener("change", event => {
     const id = event.target.dataset.payId;
     if (!id) return;
@@ -345,6 +358,7 @@
       const dates = termDates(term);
       await request("addTerms", { ids: people.map(person => person.id), ...dates });
       for (const person of people) person.yttm_member_terms.push(dates);
+      showPaid = true;
       selectedIds.clear();
       clearSuggestions();
       renderList();
@@ -400,6 +414,7 @@
           added++;
         }
         status.textContent = `Added ${added}. Skipped ${lines.length - total} duplicate names.`;
+        if (added) showPaid = false;
         toggleAdd(false);
       } catch (error) {
         throw new Error(`Added ${added}. ${error.message}`);
