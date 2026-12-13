@@ -48,7 +48,7 @@
           <h4>Member Profile</h4>
           <div class="members-fields">
             <label>Name <input name="english_name" maxlength="100" required></label>
-            <label>Korean Name <input name="korean_name" maxlength="100"></label>
+            <label>Nick name <input name="korean_name" maxlength="100"></label>
             <label>Phone Number <input name="phone" type="tel" maxlength="50"></label>
             <label>Member Since <input name="joined_on" type="date"></label>
             <label>Pathway Stage <input name="pathway_stage" maxlength="150" placeholder="Pathway name and level"></label>
