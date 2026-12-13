@@ -78,6 +78,21 @@ test("batch dues validate the full selection and ignore duplicate payments in on
   assert.equal(writes, 1);
 });
 
+test("Member Since follows the earliest remaining paid start", async () => {
+  const terms = ["2027-01-01", "2025-04-01", "2026-07-01"].map(starts_on => ({ starts_on }));
+  const handle = service(url => url.pathname.endsWith("/yttm_member_admin_sessions")
+    ? [{}] : [{ joined_on: "2020-01-01", yttm_member_terms: terms }]);
+  async function read() {
+    const response = await handle("member", { id: memberId }, "a".repeat(72));
+    return (await response.json()).member.joined_on;
+  }
+  assert.equal(await read(), "2025-04-01");
+  terms.splice(1, 1);
+  assert.equal(await read(), "2026-07-01");
+  terms.length = 0;
+  assert.equal(await read(), null);
+});
+
 test("private member operations require a live session", async () => {
   const handle = service(url => {
     assert.ok(url.pathname.endsWith("/yttm_member_admin_sessions"));
@@ -103,7 +118,7 @@ test("existing PIN verification issues a hashed session and permits member and p
     }
     if (table === "yttm_members") {
       assert.equal(body.english_name, "Jin");
-      assert.equal(body.joined_on, "2025-10-01");
+      assert.equal(Object.hasOwn(body, "joined_on"), false);
       return [{ id: memberId }];
     }
     assert.equal(table, "yttm_member_terms");

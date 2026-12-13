@@ -50,7 +50,7 @@
             <label>Name <input name="english_name" maxlength="100" required></label>
             <label>Nick name <input name="korean_name" maxlength="100"></label>
             <label>Phone Number <input name="phone" type="tel" maxlength="50"></label>
-            <label>Member Since <input name="joined_on" type="date"></label>
+            <label>Member Since <input data-member-since readonly></label>
             <label>Pathway Stage <input name="pathway_stage" maxlength="150" placeholder="Pathway name and level"></label>
           </div>
         </form>
@@ -295,6 +295,7 @@
 
   function renderDues() {
     const terms = [...(member?.yttm_member_terms || [])].sort((left, right) => right.starts_on.localeCompare(left.starts_on));
+    find("member-since").value = terms.at(-1)?.starts_on ?? "—";
     find("member-periods").innerHTML = terms.length ? terms.map(term => `
       <li><strong>${escapeHtml(termLabel(term))}</strong><span>Paid</span>
       <button type="button" class="secondary-button" data-remove-term data-start="${escapeHtml(term.starts_on)}" data-end="${escapeHtml(term.ends_on)}">Remove</button></li>`
@@ -402,7 +403,7 @@
           status.textContent = `Adding ${added + 1} of ${total}…`;
           const english_name = remaining[0];
           const { id } = await request("saveMember", {
-            english_name, korean_name: "", phone: "", joined_on: "", pathway_stage: "", activity_notes: "",
+            english_name, korean_name: "", phone: "", pathway_stage: "", activity_notes: "",
           });
           members.push({ id, english_name, korean_name: "", yttm_member_terms: [] });
           remaining.shift();

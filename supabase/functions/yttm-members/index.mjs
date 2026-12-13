@@ -100,7 +100,9 @@ Deno.serve(async request => {
       case "member": {
         const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=*,yttm_member_terms(starts_on,ends_on)`);
         if (!rows.length) throw new RequestError("Member not found.", 404);
-        return reply({ member: rows[0] });
+        const member = rows[0];
+        member.joined_on = member.yttm_member_terms.map(term => term.starts_on).sort()[0] ?? null;
+        return reply({ member });
       }
       case "deleteMember": {
         const rows = await database(`yttm_members?id=eq.${memberId(input.id)}&select=id`, "DELETE", undefined, "return=representation");
@@ -112,7 +114,6 @@ Deno.serve(async request => {
           english_name: text(input.english_name, 100, true),
           korean_name: text(input.korean_name, 100),
           phone: text(input.phone, 50),
-          joined_on: input.joined_on ? date(input.joined_on) : null,
           pathway_stage: text(input.pathway_stage, 150),
           activity_notes: text(input.activity_notes, 10000),
         };
