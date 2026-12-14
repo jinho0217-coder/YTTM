@@ -521,15 +521,20 @@ function reconcileSheetDifferences(request) {
   if (!Array.isArray(request.choices) || !request.choices.length || request.choices.length > 20) {
     throw new Error("Select between 1 and 20 values to approve.");
   }
-  const context = sheetContext();
+  const contexts = new Map();
   const drafts = readDrafts();
   const seen = new Set();
   const meetings = new Map();
   const writes = request.choices.map(({ meetingDate, field, source, stored, current }) => {
     const key = `${meetingDate}|${field}`;
     const section = Object.keys(EDITABLE_FIELDS).find(name => EDITABLE_FIELDS[name].includes(field));
-    const meeting = context.columns.find(column => column.date === meetingDate);
-    const row = context.rowByLabel.get(field);
+    const year = String(meetingDate).slice(0, 4);
+    const sheetName = year === "2026" ? ROLES_SHEET : year === "2027" ? NEXT_ROLES_SHEET : null;
+    if (!sheetName) throw new Error("Unsupported meeting year.");
+    if (!contexts.has(sheetName)) contexts.set(sheetName, sheetContext(sheetName));
+    const context = contexts.get(sheetName);
+    const meeting = context?.columns.find(column => column.date === meetingDate);
+    const row = context?.rowByLabel.get(field);
     if (seen.has(key) || !section || !meeting || !row || !["supabase", "sheet"].includes(source)) {
       throw new Error("The selected difference is no longer available.");
     }

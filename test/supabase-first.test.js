@@ -324,3 +324,33 @@ test("the Supabase 2027 schedule renders without reading Google and is not repla
   assert.equal(vm.runInContext("state.sheetPayload.nextYearRoles[2][1]",context),"William");
   assert.ok(context.pendingApprovalEntries().some(e=>e.meetingDate==="2027-01-03" && e.value==="Changed only in Google"));
 });
+
+test("approval selects the role sheet per meeting and rejects missing years before committing", () => {
+  const opened = [];
+  const batches = [];
+  const app = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), app);
+  Object.assign(app, {
+    requirePin() {}, primaryConfigured: () => true, readDrafts: () => ({ meetings: {} }),
+    primaryRequest: path => path.startsWith("yttm_meetings?") ? [{ fields: {} }] : [],
+    syncPrimarySheetJob() {}, operationResponse: (_, result) => result,
+    writeDrafts(_, request, writes) { batches.push(writes); return { revision: 1 }; },
+    sheetContext(name) {
+      opened.push(name);
+      const next = name === "27_Roles";
+      return {
+        columns: [{ date: next ? "2027-01-03" : "2026-12-20", column: 2 }],
+        rowByLabel: new Map([["Speaker 3", next ? 8 : 9]]),
+        sheet: { getRange: row => ({ getValue: () => name + row }) },
+      };
+    },
+  });
+  const choice = (meetingDate, current) => ({ meetingDate, current, stored: "", field: "Speaker 3", source: "sheet" });
+  const choices = [choice("2027-01-03", "27_Roles8"), choice("2026-12-20", "26_Roles9")];
+  assert.equal(app.reconcileSheetDifferences({ choices }).updated, 2);
+  assert.deepEqual(opened, ["27_Roles", "26_Roles"]);
+  assert.deepEqual(Array.from(batches[0], w => w.value), choices.map(c => c.current));
+  app.sheetContext = () => null;
+  assert.throws(() => app.reconcileSheetDifferences({ choices }), /no longer available/);
+  assert.equal(batches.length, 1);
+});
