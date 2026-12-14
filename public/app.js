@@ -1228,6 +1228,7 @@ function openAdminApplyDialog() {
   const applyButton = document.getElementById("confirmApplySheets");
   applyButton.dataset.force = "";
   delete applyButton.dataset.approved;
+  delete applyButton.dataset.stale;
   updateAdminApplySelection();
   document.getElementById("adminApplyDialog").showModal();
 }
@@ -1244,7 +1245,7 @@ function updateAdminApplySelection() {
   setText("adminApplyCompact", selected + " of " + total + " selected");
   setText("adminApplySummary", selected ? selected + (selected === 1 ? " change selected." : " changes selected.") : "Select changes to approve.");
   const button = document.getElementById("confirmApplySheets");
-  if (state.adminApplyInProgress || button.dataset.approved) return;
+  if (state.adminApplyInProgress || button.dataset.approved || button.dataset.stale) return;
   button.dataset.force = "";
   button.disabled = !selected;
   button.textContent = "Approve";
@@ -1313,17 +1314,20 @@ async function applySharedDrafts(event) {
     }
     const synced = await waitForApprovedSheetSync(actionResults, dialog);
     if (dialog.open) {
-      status.className = "meeting-edit-status " + (synced ? "success" : "warning");
-      status.textContent = synced ? "Approved and synced to Google Sheets."
-        : "Approved. Google Sheets is taking longer than expected. You can close this dialog.";
+      if (synced) {
+        dialog.close();
+      } else {
+        status.className = "meeting-edit-status warning";
+        status.textContent = "Approved. Google Sheets is taking longer than expected. You can close this dialog.";
+      }
     }
     await loadDashboard(true);
   } catch (error) {
     if (error.result?.code === "DRAFT_CHANGED") {
       status.className = "meeting-edit-status warning";
-      status.textContent = "The pending changes changed before approval. Reloading the latest list from Google Sheets…";
+      status.textContent = "The pending changes changed before approval. Close and reopen this dialog to review the latest list.";
+      button.dataset.stale = "true";
       await loadDashboard(true);
-      setTimeout(() => document.getElementById("adminApplyDialog").close(), 700);
       return;
     }
     if (error.result?.code === "SHEET_CHANGED") {
@@ -1338,7 +1342,7 @@ async function applySharedDrafts(event) {
     status.textContent = error.code === "REQUEST_UNCONFIRMED" ? error.message : `Unable to apply: ${error.message}`;
   } finally {
     state.adminApplyInProgress = false;
-    if (!approved) button.disabled = false;
+    if (!approved && !button.dataset.stale) button.disabled = false;
   }
 }
 
