@@ -29,6 +29,34 @@ function service(database) {
     : handle(new Request(`https://members.test?date=${body.date}`));
 }
 
+test("roster and profile edits share a term and never write speech metrics", async () => {
+  const writes = [];
+  const handle = service((url, init) => {
+    if (url.pathname.endsWith("/yttm_member_admin_sessions")) return [{}];
+    assert.equal(url.pathname, "/rest/v1/rpc/yttm_save_roster");
+    writes.push(JSON.parse(init.body).p_rows);
+    return true;
+  });
+  const row = { id: memberId, term: "2026 H2", year: 2026, from: "", to: "VPE", duties: "Education",
+    english_name: "Sample", korean_name: "Sam", current_credential: "PM1", highest_achievement: "Level 1",
+    completed_learning: "", speech_count: 100, last_speech: "2026-12-01" };
+  const session = "a".repeat(72);
+  assert.equal((await handle("saveMember", { rows: [row] })).status, 401);
+  assert.equal((await handle("saveMember", { rows: [row] }, session)).status, 200);
+  assert.equal((await handle("saveMember", { ...row, phone: "123" }, session)).status, 200);
+  assert.equal((await handle("saveMember", { ...row, to: "Other" }, session)).status, 400);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0][0].fields.phone, undefined);
+  assert.equal(writes[1][0].fields.phone, "123");
+  for (const [item] of writes) {
+    assert.equal(item.term, row.term);
+    assert.equal(item.to, "VPE");
+    assert.equal(item.fields.current_credential, "PM1");
+    assert.equal(item.fields.speech_count, undefined);
+    assert.equal(item.fields.last_speech, undefined);
+  }
+});
+
 test("public lookup returns unique active nicknames, falling back to the name", async () => {
   const handle = service(url => {
     assert.equal(url.searchParams.get("starts_on"), "lte.2026-11-29");

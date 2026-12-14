@@ -62,7 +62,7 @@
 .roster-columns > :last-child { text-align: center; }
 @media (max-width: 740px) {
   .members-dialog .roster-labels { display: none; }
-  .members-dialog .roster-columns[data-open-member] { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  .members-dialog .roster-columns:is(.roster-entry,.roster-editor) { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
   .roster-columns .roster-value:nth-child(2), .roster-columns [data-label="Completed Learning"] { grid-column: 1 / -1; }
   .roster-columns .roster-value { text-align: left; }
   .roster-value::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
@@ -92,6 +92,22 @@
 .roster-tools button { color: var(--red); padding-inline: 10px; }
 .roster-heading { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); font-size: 14px; }
 .roster-heading button { padding: 12px 0 12px 8px; color: var(--red); font: inherit; font-weight: 700; background: transparent; border: 0; cursor: pointer; }
+.roster-heading { gap: 12px; }
+.roster-heading strong { margin-right: auto; }
+.roster-entry, .roster-editor { flex: 1; min-width: 0; font-size: 14px; }
+.roster-editor > * { min-width: 0; }
+.roster-editor > div { display: grid; gap: 4px; }
+.members-dialog .roster-editor :is(input,select) { box-sizing: border-box; font-size: 14px; border-color: var(--line); }
+.roster-editor label { font-size: 12px; color: var(--muted); }
+.editing-roster .roster-heading { position: sticky; top: 0; z-index: 2; background: #faf8f3; }
+.editing-roster [data-roster-summary] { position: static; }
+.editing-roster li:focus-within { background: #f2eee6; }
+.editing-roster [data-save-roster] { background: var(--red); color: white; padding: 8px 14px; border-radius: 20px; }
+.editing-roster [data-cancel-roster] { color: var(--ink); }
+@media (max-width: 740px) {
+  .roster-editor > div, .roster-editor label:nth-child(5) { grid-column: 1 / -1; }
+  .editing-roster .roster-heading { flex-wrap: wrap; gap: 6px; font-size: 13px; }
+}
 .dues-batch { min-height: 48px; padding: 0 10px; background: #eeeae3; border-radius: 8px; font-size: 13px; }
 .members-dialog .dues-batch label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .dues-batch button { padding: 6px 10px; min-height: 36px; }

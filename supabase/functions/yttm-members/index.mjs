@@ -140,6 +140,28 @@ Deno.serve(async request => {
         return reply({ ok: true });
       }
       case "saveMember": {
+        if (input.rows || (input.id && input.term)) {
+          const rows = input.rows ?? [input];
+          if (!Array.isArray(rows) || !rows.length || rows.length > 1000) throw new RequestError("Invalid member list.");
+          const p_rows = rows.map(input => {
+            const { term, year, from, to } = input;
+            const positions = ["", "President", "VPE", "VPM", "VPPR", "Treasurer", "Secretary", "Sergeant at Arms"];
+            if (!/^\d{4} H[12]$/.test(term) || !Number.isInteger(year) || year < 1900 || year > 9999 ||
+                !positions.includes(from) || !positions.includes(to)) {
+              throw new RequestError("Check the term and position.");
+            }
+            const values = { english_name: text(input.english_name, 100, true), korean_name: text(input.korean_name, 100),
+              current_credential: text(input.current_credential, 100), highest_achievement: text(input.highest_achievement, 150),
+              completed_learning: text(input.completed_learning, 500) };
+            for (const [key, limit] of [["phone", 50], ["pathway_stage", 150], ["activity_notes", 10000]]) {
+              if (key in input) values[key] = text(input[key], limit);
+            }
+            return { id: memberId(input.id), term, fields: values, year, from, to, duties: text(input.duties, 300) };
+          });
+          const ok = await database("rpc/yttm_save_roster", "POST", { p_rows });
+          if (!ok) throw new RequestError("Member or position changed. Refresh the list.", 409);
+          return reply({ id: input.id, updated: rows.length });
+        }
         const fields = {
           english_name: text(input.english_name, 100, true),
           korean_name: text(input.korean_name, 100),

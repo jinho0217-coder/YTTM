@@ -48,6 +48,9 @@
         </details>
         <div class="roster-heading">
           <strong data-roster-title></strong>
+          <button type="button" data-edit-roster>Edit</button>
+          <button type="button" data-cancel-roster hidden>Cancel</button>
+          <button type="button" data-save-roster hidden>Save changes</button>
           <button type="button" data-record-dues></button>
         </div>
         <div class="dues-batch" data-batch>
@@ -71,6 +74,7 @@
             <label>Nick name <input name="korean_name" maxlength="100"></label>
             <label>Phone Number <input name="phone" type="tel" maxlength="50"></label>
             <label>Member Since <input data-member-since readonly></label>
+            <label data-profile-position></label>
           </div>
           <h4 data-education-heading>Education</h4>
           <div class="members-fields">
@@ -178,6 +182,7 @@
   }
 
   function resetSession() {
+    setEditing(false);
     sessionVersion++;
     session = "";
     refreshReview();
@@ -292,8 +297,8 @@
   }
 
   function termEducation(person, term) {
-    if (term > currentTerm()) return null;
     const history = person?.education_history || {};
+    if (term > currentTerm() && !history[term]) return null;
     const key = Object.keys(history).sort().filter(item => item <= term).at(-1);
     if (!key) return null;
     const { baseline, latest } = history[key];
@@ -304,8 +309,7 @@
     const education = termEducation(person, termFilter.value)?.latest;
     const dates = termSpeeches(person, termFilter.value);
     const metrics = educationFields.map(([field, label]) => [label, education?.[field] || "—"]);
-    const positions = officers.filter(row => row.term_year === officerYear() && row.member_id === person.id);
-    metrics.unshift([find("position-heading").textContent, positions.map(row => row.position).join(", ") || "—"]);
+    metrics.unshift([find("position-heading").textContent, positionsFor(person).join(", ") || "—"]);
     metrics.push(["Last Speech", dates[0] || "—"], ["Speech Count", String(dates.length)]);
     return metrics.map(([label, value]) =>
       `<span class="roster-value" data-label="${label}">${escapeHtml(value)}</span>`).join("");
@@ -313,6 +317,38 @@
 
   function officerYear() {
     return Number(find("officer-year").value);
+  }
+  function positionsFor(person) {
+    return officers.filter(row => row.term_year === officerYear() && row.member_id === person.id).map(row => row.position);
+  }
+
+  function positionControl(person) {
+    const held = positionsFor(person);
+    const options = Object.keys(responsibilities).map(position => new Option(position, position));
+    const select = document.createElement("select");
+    select.name = "position";
+    select.dataset.from = held[0] || "";
+    select.add(new Option("No position", ""));
+    for (const option of options) {
+      const owner = officers.find(row => row.term_year === officerYear() && row.position === option.value)?.member_id;
+      option.disabled = !!owner && owner !== person.id;
+      select.add(option);
+    }
+    select.value = held[0] || "";
+    if (held.length > 1) {
+      select.add(new Option(held.join(", "), "multiple"));
+      select.value = "multiple";
+      select.disabled = true;
+      select.title = "Edit multiple positions under Club officers";
+    }
+    return ["Position · " + officerYear(), select];
+  }
+
+  function rosterValues(form, person, term) {
+    const select = form.elements.position;
+    const to = select.disabled ? select.dataset.from : select.value;
+    return { ...formValues(form), id: person.id, term, year: officerYear(), from: select.dataset.from,
+      to, duties: responsibilities[to] || "" };
   }
   find("officer-year").addEventListener("change", renderList);
 
@@ -383,19 +419,102 @@
       left.person.english_name.localeCompare(right.person.english_name));
     find("roster-title").textContent = showPaid ? `Active members (${results.length})` : "Record dues";
     find("record-dues").textContent = showPaid ? "Record dues" : "Back to active";
+    find("edit-roster").hidden = !showPaid || !results.length;
     find("batch").hidden = showPaid || !results.length;
     find("member-rows").innerHTML = results.length ? results.map(({ person, paid, partial }) => `
       <li><input type="checkbox" data-pay-id="${escapeHtml(person.id)}" aria-label="Select ${escapeHtml(person.english_name)}" ${paid ? "disabled hidden" : selectedIds.has(person.id) ? "checked" : ""}>
-      <button type="button" class="${paid ? "roster-columns" : ""}" data-open-member="${escapeHtml(person.id)}">
+      <div class="${paid ? "roster-columns" : ""} roster-entry">
+        <div><button type="button" data-open-member="${escapeHtml(person.id)}">
         <span class="roster-name"><strong>${escapeHtml(person.english_name)}</strong> ${escapeHtml(person.korean_name)}
           ${paid && termFilter.value === reviewTerm && !person.education_history?.[reviewTerm] ? '<small class="review-flag">Update</small>' : ""}
-        </span>
+        </span></button>
+        </div>
         ${paid ? rosterMetrics(person) : ""}
-      </button>
+      </div>
       ${!paid && partial ? '<span class="dues-state">Partial</span>' : ""}</li>`
     ).join("") : `<li>${showPaid ? "No active members" : "No additional members to register"} for ${periodName(termFilter.value)}.</li>`;
     updatePaymentSelection();
   }
+
+  function setEditing(active) {
+    find("edit-roster").hidden = active;
+    find("record-dues").hidden = active;
+    find("cancel-roster").hidden = !active;
+    find("save-roster").hidden = !active;
+    find("member-list").classList.toggle("editing-roster", active);
+    for (const node of admin.querySelectorAll(".members-toolbar, .roster-tools, [data-officers], [data-quick-add]")) {
+      node.inert = active;
+    }
+  }
+
+  find("edit-roster").addEventListener("click", () => {
+    if (working) return;
+    status.textContent = "";
+    setEditing(true);
+    const byId = new Map(members.map(person => [person.id, person]));
+    for (const entry of admin.querySelectorAll(".roster-entry")) {
+      const person = byId.get(entry.querySelector("[data-open-member]").dataset.openMember);
+      const education = termEducation(person, termFilter.value)?.latest;
+      const form = document.createElement("form");
+      form.className = "roster-columns roster-editor";
+      form.dataset.id = person.id;
+      form.addEventListener("submit", event => event.preventDefault());
+      const input = (key, label, value) => {
+        const field = memberForm.elements[key].cloneNode(false);
+        field.value = value || "";
+        field.placeholder = label;
+        field.setAttribute("aria-label", label);
+        return field;
+      };
+      const names = document.createElement("div");
+      names.append(input("english_name", "Name", person.english_name), input("korean_name", "Nick name", person.korean_name));
+      const position = document.createElement("label");
+      position.append(...positionControl(person));
+      form.append(names, position);
+      for (const [key, label] of educationFields) {
+        const cell = document.createElement("label");
+        cell.append(label, input(key, label, education?.[key]));
+        form.append(cell);
+      }
+      form.append(...Array.from(entry.children).slice(-2));
+      entry.replaceWith(form);
+      form.dataset.initial = JSON.stringify(formValues(form));
+    }
+  });
+  find("cancel-roster").addEventListener("click", () => {
+    if (working) return;
+    status.textContent = "";
+    setEditing(false);
+    renderList();
+  });
+  find("save-roster").addEventListener("click", event => run(event.currentTarget, async () => {
+    const rows = [];
+    const assigned = new Set();
+    for (const form of admin.querySelectorAll(".roster-editor")) {
+      if (!form.reportValidity()) return;
+      const values = formValues(form);
+      if (values.position && assigned.has(values.position)) {
+        form.elements.position.focus();
+        throw new Error("Select a different position. " + values.position + " is already selected.");
+      }
+      if (values.position) assigned.add(values.position);
+      if (JSON.stringify(values) !== form.dataset.initial) {
+        rows.push(rosterValues(form, form.dataset, termFilter.value));
+      }
+    }
+    find("member-rows").inert = true;
+    try {
+      if (rows.length) {
+        await request("saveMember", { rows });
+        clearSuggestions();
+      }
+      await showMembers();
+      setEditing(false);
+      status.textContent = rows.length ? "Changes saved." : "No changes.";
+    } finally {
+      find("member-rows").inert = false;
+    }
+  }));
 
   function updatePaymentSelection() {
     const visible = admin.querySelectorAll("[data-pay-id]:enabled");
@@ -456,13 +575,10 @@
     find("education-heading").textContent = "Education · " + periodName(term);
     find("progress-title").textContent = "Education progress · " + periodName(term);
     const record = termEducation(member, term);
-    const editable = term === currentTerm();
     for (const [key] of educationFields) {
       const input = memberForm.elements[key];
-      if (!input.disabled) input.dataset.draft = input.value;
-      input.disabled = !editable;
-      input.value = editable ? input.dataset.draft : record?.latest[key] || "";
-      input.placeholder = editable ? "" : "—";
+      input.value = record?.latest[key] || "";
+      input.defaultValue = input.value;
     }
     if (!record) {
       find("comparison").textContent = "No record";
@@ -490,6 +606,14 @@
     find("speech-count").value = String(dates.length);
   }
   termForm.elements.term.addEventListener("change", () => {
+    if (educationFields.some(([key]) => {
+      const input = memberForm.elements[key];
+      return input.value !== input.defaultValue;
+    }) && !confirm("Discard unsaved education changes?")) {
+      termForm.elements.term.value = termFilter.value;
+      return;
+    }
+    termFilter.value = termForm.elements.term.value;
     renderTermProgress();
     renderTermSpeeches();
   });
@@ -499,10 +623,12 @@
     memberForm.reset();
     termForm.reset();
     termForm.elements.term.value = termFilter.value;
+    find("profile-position").hidden = !member;
+    find("profile-position").replaceChildren(...(member ? positionControl(member) : []));
     for (const [key] of educationFields) memberForm.elements[key].disabled = false;
     if (member) {
       for (const field of memberForm.elements) {
-        if (field.name) field.value = member[field.name] ?? "";
+        if (field.name && field.name !== "position") field.value = member[field.name] ?? "";
       }
     }
     find("member-heading").textContent = member ? member.english_name : "Add Member";
@@ -749,8 +875,9 @@
   memberForm.addEventListener("submit", event => {
     event.preventDefault();
     void run(event.submitter, async () => {
-      const { id } = await request("saveMember", { ...formValues(memberForm), id: member?.id });
+      const { id } = await request("saveMember", member ? rosterValues(memberForm, member, termForm.elements.term.value) : formValues(memberForm));
       clearSuggestions();
+      officers = (await request("list")).officers || [];
       await showMember(id);
       status.textContent = "Member saved.";
     });
