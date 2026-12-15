@@ -919,6 +919,7 @@
 
   function clearSuggestions() {
     namesByDate.clear();
+    invalidateAttendanceRoster();
     lists.forEach(list => list.replaceChildren());
   }
 

@@ -40,14 +40,15 @@ test("attendees keep distinct spellings and merge multiple roles, keep guests wi
   assert.equal(c.meetingAttendees(model, { ...model.columns[0], noMeeting: true }).length, 0);
 });
 
-test("tentative-only people are excluded even with an explicit attendance record", () => {
+test("tentative roles are excluded unless a separate attendance record exists", () => {
   const c = client();
   const rows = [['Date','2099-01-01'],['Chairperson','◷ Alice'],['Timer','Bob'],['Speaker 1','◷ Bob'],['Evaluator 1','◷ Carol'],['Grammarian','◷ Dave'],['Attendees','[{"name":"Dave","guest":false},{"name":"Guest","guest":true}]']];
   let model = c.buildModel(rows, []);
   let people = c.meetingAttendees(model, model.columns[0]);
-  assert.deepEqual(Array.from(people, person => person.name), ['Bob','Guest']);
+  assert.deepEqual(Array.from(people, person => person.name), ['Bob','Dave','Guest']);
   assert.deepEqual(Array.from(people.find(person => person.name === 'Bob').roles, role => role.label), ['Timer']);
-  assert.equal(people.some(person => person.name === 'Dave'), false);
+  assert.equal(people.find(person => person.name === 'Dave').roles.length, 0);
+  assert.equal(people.some(person => person.name === 'Alice'), false);
   assert.equal(c.meetingAttendees(model, model.columns[0], {includeTentative:true}).length, 5);
   rows[1][1] = 'Alice';
   model = c.buildModel(rows, []);
@@ -247,4 +248,40 @@ test("a failed automatic confirmation still returns the stored shared roles", ()
   const result = s.context.doGet({ parameter: { action: "getDrafts" } });
   assert.equal(result.ok, true);
   assert.equal(result.drafts.meetings["2099-01-01"].roles.Chairperson, "Joy");
+});
+
+
+test("attendance categories come from the selected roster, not manual guest flags", () => {
+  const c = client();
+  const groups = c.groupAttendance([
+    { name: "jIN", guest: true },
+    { name: "Walk-in", guest: false },
+    { name: "Ｈｅｎｒｙ", guest: true },
+  ], ["Jin", "Henry", "Absent Person"]);
+  const names = people => Array.from(people, person => person.name);
+  assert.deepEqual(names(groups.members), ["jIN", "Ｈｅｎｒｙ"]);
+  assert.deepEqual(names(groups.guests), ["Walk-in"]);
+  assert.deepEqual(Array.from(groups.absent), ["Absent Person"]);
+});
+
+test("role-free manual attendance automatically stores status and uses the roster spelling", () => {
+  const c = client();
+  const model = c.buildModel([["Date", "2099-01-01"], ["Chairperson", "◷ Jin"], ["Attendees", ""]], []);
+  const meeting = model.columns[0];
+  Object.assign(c, { mockModel: model, mockMeeting: meeting });
+  vm.runInContext(`
+    state.model = mockModel;
+    activeMeeting = () => mockMeeting;
+    editableValue = () => modelAttendees;
+    let modelAttendees = "";
+    let updates;
+    savePeopleUpdates = (section, fields) => { updates = [section, fields]; modelAttendees = fields.Attendees; };
+    attendanceRoster.set("2099-01-01", { names: ["Jin"], expires: Infinity });
+  `, c);
+  c.updateAttendee("jin", "add");
+  c.updateAttendee("Guest", "add");
+  assert.deepEqual(JSON.parse(vm.runInContext("updates[1].Attendees", c)), [{ name: "Jin", guest: false }, { name: "Guest", guest: true }]);
+  assert.throws(() => c.updateAttendee("JIN", "add"), /이미/);
+  c.updateAttendee("Jin", "remove");
+  assert.deepEqual(JSON.parse(vm.runInContext("updates[1].Attendees", c)), [{ name: "Guest", guest: true }]);
 });

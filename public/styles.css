@@ -36,8 +36,6 @@
 .attendee-form[hidden] { display: none; }
 .attendee-form input { flex: 1; width: 0; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--paper); }
 .people-icon, .tentative-toggle, .tentative-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 40px; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font-size: 23px; cursor: pointer; }
-.people-icon.guest-toggle { width: auto; min-width: 76px; padding: 0 12px; font-size: 12px; font-weight: 700; }
-.guest-toggle[aria-pressed="true"] { color: var(--blue); background: #e0f0f3; border-color: var(--blue); }
 .people-icon:disabled { cursor: default; opacity: .65; }
 .attendee-add { color: var(--white); background: var(--blue); border-color: var(--blue); }
 .attendees-list { margin: 0; padding: 0 24px 22px; list-style: none; }
@@ -47,6 +45,17 @@
 .attendee-roles span { padding: 3px 8px; border-radius: 6px; background: var(--paper); color: var(--muted); font-size: 11px; }
 .people-status { margin: 0; padding: 0 24px; color: var(--red); font-size: 13px; }
 .people-status:empty { display: none; }
+.attendance-roster-status { color: var(--muted); margin-bottom: 12px; }
+.attendance-groups { padding: 0 24px 20px; }
+.attendance-group { padding-top: 14px; }
+.attendance-group + .attendance-group { border-top: 1px solid var(--line); }
+.attendance-group h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.attendance-group h3 span { border-radius: 999px; padding: 2px 8px; background: var(--paper); color: var(--muted); font-size: 12px; }
+.attendance-group .attendees-list { padding: 0 0 10px; }
+.attendance-group .attendee-row:last-child { border-bottom: 0; }
+.attendance-empty { padding: 10px 0; color: var(--muted); font-size: 13px; }
+.attendance-absent .attendee-row > strong { flex: 1; font-weight: 500; }
+@media (max-width: 700px) { .attendance-groups, .attendance-roster-status { padding-inline: 16px; } }
 .status-options { display: grid; gap: 10px; padding: 22px 24px; }
 .status-options button { padding: 14px; border: 1px solid var(--line); border-radius: 8px; text-align: left; background: var(--paper); color: var(--ink); cursor: pointer; }
 .status-options button:last-child { color: var(--red); }

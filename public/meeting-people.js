@@ -74,7 +74,6 @@ function readAttendees(value) {
 function meetingAttendees(model, meeting, { includeTentative = false } = {}) {
   if (!meeting || meeting.noMeeting) return [];
   const people = new Map();
-  const tentativeNames = new Set();
   readAttendees(model.rowsByLabel.get("Attendees")?.row[meeting.col]).forEach(person => {
     const name = normalizeName(person.name) || clean(person.name);
     people.set(name.toLocaleLowerCase(), { name, guest: person.guest, manual: true, roles: [] });
@@ -85,7 +84,6 @@ function meetingAttendees(model, meeting, { includeTentative = false } = {}) {
     if (!name) return;
     const key = name.toLocaleLowerCase();
     if (isTentative(row[meeting.col])) {
-      tentativeNames.add(key);
       if (!includeTentative) return;
     }
     if (!people.has(key)) people.set(key, { name, guest: false, manual: false, roles: [] });
@@ -102,92 +100,147 @@ function meetingAttendees(model, meeting, { includeTentative = false } = {}) {
       person.roles.push({ label: "Table Topics Speaker", tentative: false });
     }
   }
-  return [...people.values()].filter(person => includeTentative || person.roles.length || !tentativeNames.has(person.name.toLocaleLowerCase())).sort((a, b) => a.name.localeCompare(b.name));
+  return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+// Use the same public, date-specific paid-member lookup as the assignment suggestions.
+const attendanceRoster = new Map();
+function attendanceNameKey(value) {
+  return (normalizeName(value) || clean(value)).normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+}
+function groupAttendance(people, names) {
+  const members = new Map(names.map(name => [attendanceNameKey(name), name]).filter(([key]) => key));
+  const attending = new Set(people.map(person => attendanceNameKey(person.name)));
+  return {
+    members: people.filter(person => members.has(attendanceNameKey(person.name))),
+    guests: people.filter(person => !members.has(attendanceNameKey(person.name))),
+    absent: [...members].filter(([key]) => !attending.has(key)).map(([, name]) => name)
+      .sort((left, right) => left.localeCompare(right)),
+  };
+}
+function meetingAttendanceRoster(meeting) {
+  const date = sheetDateValue(meeting.date);
+  const cached = attendanceRoster.get(date);
+  if (cached && cached.expires > Date.now()) return cached;
+  const entry = { names: null, expires: Infinity, error: false };
+  attendanceRoster.set(date, entry);
+  Promise.resolve().then(async () => {
+    const url = new URL("./yttm-members", window.YTTM_CONFIG.libraryEndpoint);
+    url.searchParams.set("date", date);
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error("Roster unavailable");
+    const { names } = await response.json();
+    if (!Array.isArray(names) || names.some(name => typeof name !== "string")) throw new Error("Invalid roster");
+    entry.names = names;
+    entry.expires = Date.now() + 60_000;
+  }).catch(() => {
+    entry.error = true;
+    entry.expires = Infinity;
+  }).finally(() => {
+    const selected = activeMeeting();
+    if (selected && sheetDateValue(selected.date) === date && attendanceRoster.get(date) === entry &&
+        document.getElementById("attendeesDialog").open) renderAttendees();
+  });
+  return entry;
+}
+function invalidateAttendanceRoster() {
+  attendanceRoster.clear();
+  if (document.getElementById("attendeesDialog").open) renderAttendees();
 }
 function renderAttendees() {
   const meeting = activeMeeting();
   const button = document.getElementById("attendeesButton");
+  const dialog = document.getElementById("attendeesDialog");
+  const list = document.getElementById("attendeesList");
+  const status = document.getElementById("attendanceRosterStatus");
+  const form = document.getElementById("attendeeForm");
+  const options = document.getElementById("attendeeNames");
   button.disabled = !meeting || meeting.noMeeting;
   let people;
   try { people = state.model ? meetingAttendees(state.model, meeting) : []; }
   catch (error) {
-    document.getElementById("attendeesStatus").textContent = error.message;
-    document.getElementById("attendeeForm").hidden = true;
+    status.textContent = error.message;
+    form.hidden = true;
+    list.textContent = "";
     return;
   }
   document.getElementById("attendeesCount").textContent = people.length;
-  if (!document.getElementById("attendeesDialog").open) return;
+  if (!dialog.open) return;
   state.attendeesVersions = localFieldVersions();
   const editable = canEditActiveMeeting() && !meeting?.noMeeting && Boolean(WRITE_ENDPOINT);
-  document.getElementById("attendeeForm").hidden = !editable;
+  const roster = meeting && !meeting.noMeeting ? meetingAttendanceRoster(meeting) : null;
+  form.hidden = !editable;
+  form.querySelector("button").disabled = !roster?.names;
   document.getElementById("attendeesTitle").textContent = `${meeting ? formatMeetingDate(meeting.date) : ""} Attendees · ${people.length}`;
-  document.getElementById("attendeesList").innerHTML = people.length ? people.map(person => `
+  const row = person => `
     <li class="attendee-row"><strong>${escapeHtml(person.name)}</strong>
-      <div class="attendee-roles">${person.roles.map(role => `<span>${role.tentative ? "◷ " : ""}${escapeHtml(role.label)}</span>`).join("")}</div>
-      <button type="button" class="people-icon guest-toggle" data-guest-name="${escapeHtml(person.name)}" aria-label="${escapeHtml(person.name)}: ${person.guest ? "Guest. Change to Member" : "Member. Change to Guest"}" aria-pressed="${person.guest}" title="${person.guest ? "Change to Member" : "Change to Guest"}" ${editable ? "" : "disabled"}>${person.guest ? "Guest" : "Member"}</button>
+      <div class="attendee-roles">${person.roles.map(role => `<span>${escapeHtml(role.label)}</span>`).join("")}</div>
       ${person.manual && !person.roles.length && editable ? `<button type="button" class="people-icon" data-remove-attendee="${escapeHtml(person.name)}" title="명단에서 삭제" aria-label="${escapeHtml(person.name)} 삭제">×</button>` : ""}
-    </li>`).join("") : '<li class="empty-state">참석자 없음</li>';
+    </li>`;
+  const section = (label, items, html, css = "") => `
+    <section class="attendance-group ${css}">
+      <h3>${label} <span>${items.length}</span></h3>
+      <ul class="attendees-list">${items.map(html).join("") || '<li class="attendance-empty">없음</li>'}</ul>
+    </section>`;
+  if (!roster?.names) {
+    options.replaceChildren();
+    status.textContent = roster?.error ? "멤버 명단을 불러오지 못했습니다. 팝업을 다시 열어 주세요." : "멤버 명단을 불러오는 중…";
+    list.innerHTML = section("참석자", people, row);
+    return;
+  }
+  status.textContent = "";
+  const grouped = groupAttendance(people, roster.names);
+  options.innerHTML = grouped.absent.map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
+  list.innerHTML = section("참석 멤버", grouped.members, row) +
+    section("참석 게스트", grouped.guests, row) +
+    section("미참석 멤버", grouped.absent, name => `<li class="attendee-row"><strong>${escapeHtml(name)}</strong></li>`, "attendance-absent");
 }
 function updateAttendee(name, action) {
   const meeting = activeMeeting();
   const people = readAttendees(editableValue(meeting, "Attendees"));
-  const normalized = normalizeName(name) || clean(name);
-  const index = people.findIndex(p => (normalizeName(p.name) || clean(p.name)).toLocaleLowerCase() === normalized.toLocaleLowerCase());
-  if (action === "remove") { if (index >= 0) people.splice(index, 1); }
-  else if (action === "guest") {
-    const guest = !isGuestAssignment(normalized);
-    if (index >= 0) people[index].guest = guest;
-    else people.push({ name: normalized, guest });
+  const key = attendanceNameKey(name);
+  if (!key || !normalizeName(name)) throw new Error("참석자 이름을 입력해 주세요.");
+  const index = people.findIndex(person => attendanceNameKey(person.name) === key);
+  if (action === "remove") {
+    if (index < 0) return;
+    people.splice(index, 1);
   } else {
-    const assigned = meetingAttendees(state.model, meeting, { includeTentative: true }).find(person => person.name.toLocaleLowerCase() === normalized.toLocaleLowerCase());
-    if (assigned?.roles.length && assigned.roles.every(role => role.tentative)) throw new Error("예정 역할을 확정하면 참석자 명단에 표시됩니다.");
-    if (meetingAttendees(state.model, meeting).some(p => p.name.toLocaleLowerCase() === normalized.toLocaleLowerCase())) throw new Error("이미 명단에 있는 이름입니다.");
-    people.push({ name: normalized, guest: document.getElementById("newAttendeeGuest").getAttribute("aria-pressed") === "true" });
+    const names = meetingAttendanceRoster(meeting).names;
+    if (!names) throw new Error("멤버 명단이 확인되면 추가할 수 있습니다.");
+    if (index >= 0 || meetingAttendees(state.model, meeting).some(person => attendanceNameKey(person.name) === key)) {
+      throw new Error("이미 명단에 있는 이름입니다.");
+    }
+    const member = names.find(value => attendanceNameKey(value) === key);
+    people.push({ name: member || normalizeName(name), guest: !member });
   }
   if (people.length > 80) throw new Error("참석자는 최대 80명까지 추가할 수 있습니다.");
-  const groups = { attendees: { Attendees: people.length ? JSON.stringify(people) : "" } };
-  if (action === "guest") {
-    const guest = people.find(p => normalizeName(p.name).toLocaleLowerCase() === normalized.toLocaleLowerCase()).guest;
-    state.model.rowsByLabel.forEach(({ row }, label) => {
-      if (!isAssignmentField(label) || normalizeName(row[meeting.col]).toLocaleLowerCase() !== normalized.toLocaleLowerCase()) return;
-      const section = /^(Speaker|Evaluator) /.test(label) ? "speeches" : "roles";
-      const value = guestAssignment(row[meeting.col], guest);
-      if (value !== row[meeting.col]) (groups[section] ||= {})[label] = value;
-    });
-  }
-  savePeopleUpdateGroups(groups, state.attendeesVersions);
-}
-function setNewAttendeeGuest(guest) {
-  const button = document.getElementById("newAttendeeGuest");
-  button.setAttribute("aria-pressed", String(guest));
-  button.textContent = guest ? "Guest" : "Member";
-  button.title = guest ? "Change to Member" : "Change to Guest";
-  button.setAttribute("aria-label", `${button.textContent}. ${button.title}`);
+  savePeopleUpdates("attendees", { Attendees: people.length ? JSON.stringify(people) : "" }, state.attendeesVersions);
 }
 function initializeMeetingPeople() {
-  setNewAttendeeGuest(false);
   const dialog = document.getElementById("attendeesDialog");
   const attendeesButton = document.getElementById("attendeesButton");
-  const popup = createAnchoredDialog(dialog, attendeesButton, { onOpen: renderAttendees });
+  const popup = createAnchoredDialog(dialog, attendeesButton, { onOpen: () => {
+    const meeting = activeMeeting();
+    if (meeting && attendanceRoster.get(sheetDateValue(meeting.date))?.error) {
+      attendanceRoster.delete(sheetDateValue(meeting.date));
+    }
+    dialog.scrollTop = 0;
+    document.getElementById("attendeesStatus").textContent = "";
+    renderAttendees();
+  } });
   document.getElementById("closeAttendeesDialog").addEventListener("click", () => { void popup.close(); });
-  document.getElementById("newAttendeeGuest").addEventListener("click", event => {
-    const button = event.currentTarget;
-    setNewAttendeeGuest(button.getAttribute("aria-pressed") !== "true");
-  });
   document.getElementById("attendeeForm").addEventListener("submit", event => {
     event.preventDefault();
     const input = document.getElementById("attendeeName");
     try {
       updateAttendee(clean(input.value), "add"); input.value = "";
-      setNewAttendeeGuest(false);
       document.getElementById("attendeesStatus").textContent = ""; input.focus();
     } catch (error) { document.getElementById("attendeesStatus").textContent = error.message; }
   });
   document.getElementById("attendeesList").addEventListener("click", event => {
-    const button = event.target.closest("[data-guest-name], [data-remove-attendee]");
+    const button = event.target.closest("[data-remove-attendee]");
     if (!button) return;
     try {
-      updateAttendee(button.dataset.guestName || button.dataset.removeAttendee, button.dataset.guestName ? "guest" : "remove");
+      updateAttendee(button.dataset.removeAttendee, "remove");
       document.getElementById("attendeesStatus").textContent = "";
     } catch (error) { document.getElementById("attendeesStatus").textContent = error.message; }
   });
